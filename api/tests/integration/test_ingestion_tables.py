@@ -1,7 +1,7 @@
 """The documents and chunks tables on a real PostgreSQL + pgvector."""
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.ingestion import EMBEDDING_DIMENSIONS, ChunkRecord, DocumentRecord
@@ -65,3 +65,13 @@ async def test_deleting_a_document_deletes_its_chunks(session: AsyncSession) -> 
         select(func.count()).select_from(ChunkRecord).where(ChunkRecord.document_id == document.id)
     )
     assert remaining == 0
+
+
+async def test_chunk_embeddings_have_an_hnsw_cosine_index(session: AsyncSession) -> None:
+    definition = await session.scalar(
+        text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_chunks_embedding_hnsw'")
+    )
+
+    assert definition is not None
+    assert "USING hnsw" in definition
+    assert "vector_cosine_ops" in definition
