@@ -76,7 +76,9 @@ async def index_documents(
         to_embed = [
             chunk.text for chunk, h in zip(chunks, hashes, strict=True) if h not in reusable
         ]
-        new_vectors = iter(await embedder.embed_documents(to_embed) if to_embed else [])
+        vectors = await embedder.embed_documents(to_embed) if to_embed else []
+        _check_vectors(vectors, expected_count=len(to_embed))
+        new_vectors = iter(vectors)
 
         records: list[ChunkRecord] = []
         for position, (chunk, text_hash) in enumerate(zip(chunks, hashes, strict=True)):
@@ -138,6 +140,16 @@ def _validate(embedder: Embedder, files: Sequence[SourceFile]) -> None:
         if file.path in seen:
             raise ValueError(f"Duplicate file path: {file.path}")
         seen.add(file.path)
+
+
+def _check_vectors(vectors: Sequence[Vector], *, expected_count: int) -> None:
+    """A misbehaving embedder must fail clearly here, not deep inside the database layer."""
+    if len(vectors) != expected_count:
+        raise ValueError(f"The embedder returned {len(vectors)} vectors for {expected_count} texts")
+    if any(len(vector) != EMBEDDING_DIMENSIONS for vector in vectors):
+        raise ValueError(
+            f"The embedder returned a vector without {EMBEDDING_DIMENSIONS} dimensions"
+        )
 
 
 def _is_up_to_date(document: DocumentRecord, file_hash: str, model_name: str) -> bool:

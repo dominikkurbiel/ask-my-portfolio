@@ -576,3 +576,17 @@ async def test_sample_content_has_billing_service_chunk(session: AsyncSession) -
 
     stored = await chunks_of(session, (await document(session, "cv.md")).id)
     assert any(chunk.heading_path[-1] == "Billing service" for chunk in stored)
+
+
+class ShortEmbedder(SpyEmbedder):
+    """Returns one vector too few, like a buggy or truncating embedding service."""
+
+    async def embed_documents(self, texts: Sequence[str]) -> list[Vector]:
+        return (await super().embed_documents(texts))[:-1]
+
+
+async def test_embedder_returning_too_few_vectors_raises_a_clear_error(
+    session: AsyncSession,
+) -> None:
+    with pytest.raises(ValueError, match="vectors for"):
+        await index_documents(session, ShortEmbedder(), source=SOURCE, files=files(**{"cv.md": CV}))
