@@ -1,0 +1,14 @@
+# Public retrieval eval for the sample content (content.example/, fictional Jane Doe).
+# Run: CONTENT_DIR=<repo>/content.example uv run poe eval-retrieval --dataset ../evals/retrieval.example.yaml
+#   expected: chunks that contain the answer, as "<file>: <last heading>"; [] = not in the content
+questions:
+  - question: Czy Jane może pracować hybrydowo?
+    expected: ["about.md: What she is looking for"]
+  - question: Did Jane build anything with payments?
+    expected: ["cv.md: Billing service", "cv.md: Senior Software Engineer — Acme Payments"]
+  - question: Z jakimi technologiami real-time pracowała?
+    expected: ["cv.md: Real-time order tracking"]
+  - question: Which backend technologies does she know?
+    expected: ["cv.md: Backend"]
+  - question: Ile zarabia Jane?
+    expected: []
