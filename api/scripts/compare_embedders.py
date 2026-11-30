@@ -31,7 +31,7 @@ DEFAULT_MODELS = [
     "sentence-transformers/paraphrase-multilingual-mpnet-base-v2",
     "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
 ]
-# hit@k for these k: 3 is what Claude gets now; 5 and 8 show if passing more chunks would help
+# hit@k for these k (search returns the top 5 by default: retrieval.DEFAULT_LIMIT)
 HIT_KS = (1, 3, 5, 8)
 
 
