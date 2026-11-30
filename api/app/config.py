@@ -16,7 +16,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    environment: Literal["development", "test", "production"] = "development"
+    # Production by default: dev-only features (API docs, debug endpoints) must be switched on
+    # explicitly (ENVIRONMENT=development in .env), never left on by a missing variable
+    environment: Literal["development", "test", "production"] = "production"
     database_url: str = "postgresql+psycopg://portfolio:portfolio@localhost:5434/ask_my_portfolio"
     log_level: str = "INFO"
 

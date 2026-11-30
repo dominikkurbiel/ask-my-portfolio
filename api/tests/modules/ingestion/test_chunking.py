@@ -1,5 +1,5 @@
 from app.config import REPO_ROOT
-from app.modules.ingestion import Chunk, chunk_markdown
+from app.modules.ingestion import Chunk, chunk_markdown, chunking_fingerprint
 
 SAMPLE_CV = REPO_ROOT / "content.example" / "cv.md"
 
@@ -399,3 +399,30 @@ def test_sample_cv_chunks_are_non_empty_and_within_default_limit() -> None:
     assert all(chunk.content for chunk in chunks)
     assert all(chunk.content == chunk.content.strip() for chunk in chunks)
     assert all(len(chunk.content) <= 1500 for chunk in chunks)
+
+
+# Chunking fingerprint (stored on documents, so a change in chunking triggers a re-chunk)
+
+
+def test_chunking_fingerprint_is_stable_for_the_same_max_chars() -> None:
+    first = chunking_fingerprint(1500)
+
+    second = chunking_fingerprint(1500)
+
+    assert first == second
+
+
+def test_chunking_fingerprint_differs_for_different_max_chars() -> None:
+    default = chunking_fingerprint(1500)
+
+    smaller = chunking_fingerprint(1000)
+
+    assert default != smaller
+
+
+def test_chunking_fingerprint_is_a_readable_string_containing_max_chars() -> None:
+    fingerprint = chunking_fingerprint(1234)
+
+    assert isinstance(fingerprint, str)
+    assert fingerprint.strip()
+    assert "1234" in fingerprint

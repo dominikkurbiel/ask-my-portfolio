@@ -16,6 +16,7 @@ from app.modules.ingestion import (
     IndexReport,
     SourceFile,
     chunk_markdown,
+    chunking_fingerprint,
     index_documents,
     load_markdown_files,
 )
@@ -590,3 +591,121 @@ async def test_embedder_returning_too_few_vectors_raises_a_clear_error(
 ) -> None:
     with pytest.raises(ValueError, match="vectors for"):
         await index_documents(session, ShortEmbedder(), source=SOURCE, files=files(**{"cv.md": CV}))
+
+
+# Chunking settings changes
+
+# One section whose paragraphs fit in 1500 characters together, but not in 60
+LONG_SECTION = "# Długi rozdział\n\n" + "\n\n".join(
+    f"Akapit numer {i}: zażółć gęślą jaźń." for i in range(10)
+)
+
+
+async def test_new_document_stores_chunking_fingerprint_of_max_chars_used(
+    session: AsyncSession,
+) -> None:
+    embedder = SpyEmbedder()
+
+    await index_documents(
+        session, embedder, source=SOURCE, files=files(**{"cv.md": CV}), max_chars=1200
+    )
+
+    assert (await document(session, "cv.md")).chunking == chunking_fingerprint(1200)
+
+
+async def test_identical_file_with_new_max_chars_is_reported_as_updated(
+    session: AsyncSession,
+) -> None:
+    content = files(**{"long.md": LONG_SECTION})
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=content, max_chars=1500)
+
+    report = await index_documents(
+        session, SpyEmbedder(), source=SOURCE, files=content, max_chars=60
+    )
+
+    assert report.updated == 1
+    assert report.unchanged == 0
+
+
+async def test_identical_file_with_new_max_chars_is_rechunked_to_match_new_setting(
+    session: AsyncSession,
+) -> None:
+    content = files(**{"long.md": LONG_SECTION})
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=content, max_chars=1500)
+    expected = chunk_markdown(LONG_SECTION, max_chars=60)
+
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=content, max_chars=60)
+
+    stored = await chunks_of(session, (await document(session, "long.md")).id)
+    assert len(chunk_markdown(LONG_SECTION, max_chars=1500)) == 1
+    assert len(expected) > 1
+    assert [
+        (chunk.position, tuple(chunk.heading_path), chunk.content, chunk.content_hash)
+        for chunk in stored
+    ] == [
+        (position, chunk.heading_path, chunk.content, sha256(chunk.text))
+        for position, chunk in enumerate(expected)
+    ]
+
+
+async def test_identical_file_with_new_max_chars_stores_new_fingerprint(
+    session: AsyncSession,
+) -> None:
+    content = files(**{"long.md": LONG_SECTION})
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=content, max_chars=1500)
+
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=content, max_chars=60)
+
+    assert (await document(session, "long.md")).chunking == chunking_fingerprint(60)
+
+
+async def test_rechunking_reuses_embeddings_of_chunks_with_identical_text(
+    session: AsyncSession,
+) -> None:
+    # Every CV section is far below 1000 characters, so both settings give the same chunks
+    content = files(**{"cv.md": CV})
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=content, max_chars=1500)
+    embedder = SpyEmbedder()
+
+    report = await index_documents(session, embedder, source=SOURCE, files=content, max_chars=1000)
+
+    assert report == IndexReport(
+        added=0,
+        updated=1,
+        unchanged=0,
+        removed=0,
+        chunks_embedded=0,
+        chunks_reused=len(chunk_markdown(CV, max_chars=1000)),
+    )
+    assert embedder.embedded_texts == []
+
+
+async def test_document_stored_with_another_chunker_version_is_rechunked(
+    session: AsyncSession,
+) -> None:
+    content = files(**{"cv.md": CV})
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=content)
+    stored = await document(session, "cv.md")
+    stored.chunking = "old-chunker"
+    await session.flush()
+
+    report = await index_documents(session, SpyEmbedder(), source=SOURCE, files=content)
+
+    assert report.updated == 1
+    assert report.unchanged == 0
+    assert (await document(session, "cv.md")).chunking == chunking_fingerprint(1500)
+
+
+async def test_identical_files_with_same_max_chars_stay_unchanged(
+    session: AsyncSession,
+) -> None:
+    content = files(**{"cv.md": CV, "about.md": ABOUT})
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=content, max_chars=1000)
+    embedder = SpyEmbedder()
+
+    report = await index_documents(session, embedder, source=SOURCE, files=content, max_chars=1000)
+
+    assert report == IndexReport(
+        added=0, updated=0, unchanged=2, removed=0, chunks_embedded=0, chunks_reused=0
+    )
+    assert embedder.calls == []

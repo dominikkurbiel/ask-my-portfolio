@@ -31,7 +31,8 @@ DEFAULT_MODELS = [
     "sentence-transformers/paraphrase-multilingual-mpnet-base-v2",
     "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
 ]
-TOP_K = 3
+# hit@k for these k (search returns the top 5 by default: retrieval.DEFAULT_LIMIT)
+HIT_KS = (1, 3, 5, 8)
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ def print_details(model_name: str, results: list[QuestionResult]) -> None:
         rank = result.first_hit_rank
         if not result.question.expected:
             verdict = "no answer"
-        elif rank is not None and rank <= TOP_K:
+        elif rank is not None and rank <= max(HIT_KS):
             verdict = f"HIT @{rank}"
         else:
             verdict = f"miss (first expected at #{rank})"
@@ -131,14 +132,16 @@ def summary_row(model_name: str, results: list[QuestionResult], seconds: float) 
     answerable = [r for r in results if r.question.expected]
     unanswerable = [r for r in results if not r.question.expected]
     ranks = [r.first_hit_rank for r in answerable]
-    hit1 = sum(1 for rank in ranks if rank == 1)
-    hit3 = sum(1 for rank in ranks if rank is not None and rank <= TOP_K)
+    hits = [
+        f"{sum(1 for rank in ranks if rank is not None and rank <= k)}/{len(answerable):<5}"
+        for k in HIT_KS
+    ]
     mrr = float(np.mean([1 / rank if rank else 0.0 for rank in ranks])) if ranks else 0.0
     top_with_answer = float(np.mean([r.ranking[0][1] for r in answerable])) if answerable else 0
     top_without = float(np.mean([r.ranking[0][1] for r in unanswerable])) if unanswerable else 0
     short = model_name.split("/")[-1]
     return (
-        f"{short:<45} {hit1}/{len(answerable):<5} {hit3}/{len(answerable):<5} {mrr:5.2f}  "
+        f"{short:<45} {' '.join(hits)} {mrr:5.2f}  "
         f"{top_with_answer:9.2f}  {top_without:10.2f}  {seconds:5.1f} s"
     )
 
@@ -164,7 +167,7 @@ async def main() -> None:
         rows.append(summary_row(model_name, results, seconds))
 
     print(
-        f"\n{'model':<45} {'hit@1':<7} {'hit@3':<7} {'MRR':>5}  "
+        f"\n{'model':<45} {' '.join(f'{f"hit@{k}":<7}' for k in HIT_KS)} {'MRR':>5}  "
         f"{'top1 (ans)':>9}  {'top1 (none)':>10}  {'time':>7}"
     )
     print("\n".join(rows))

@@ -55,6 +55,9 @@ To index the content (re-run it after editing `content/`; only changed chunks ar
 cd api && uv run poe index  # downloads the embedding model (~1 GB) on first run
 ```
 
+To see what a question retrieves (development only, with the API running):
+http://localhost:8000/api/debug/search?q=Which%20backend%20technologies%20does%20she%20know
+
 Other API tasks (`check`, `test`, `format`, `openapi`, `eval-retrieval`, ...): `cd api && uv run poe`.
 
 ## Your own content
@@ -83,7 +86,7 @@ docker-compose.yml   local PostgreSQL + pgvector
 
 - [x] Setup: FastAPI, Next.js, PostgreSQL + pgvector, OpenAPI client generation, CI
 - [x] Indexing: CV and about-me markdown, local multilingual embeddings
-- [ ] Vector search
+- [x] Vector search (top 5 chunks by cosine similarity, HNSW index)
 - [ ] Answers with citations, model registry, cost tracking, daily budget
 - [ ] Streaming chat UI with feedback
 - [ ] Admin panel: conversations, traces, costs, runtime settings (GitHub OAuth)

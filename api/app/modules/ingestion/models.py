@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from pgvector.sqlalchemy import VECTOR
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -28,6 +28,8 @@ class DocumentRecord(Base):
     path: Mapped[str] = mapped_column(Text)
     # sha256 of the file: an unchanged file is skipped when re-indexing
     content_hash: Mapped[str] = mapped_column(String(64))
+    # How the file was chunked (chunker version + max_chars): a change forces re-chunking
+    chunking: Mapped[str] = mapped_column(String(100))
     indexed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -44,7 +46,18 @@ class ChunkRecord(Base):
     """A fragment of a document with its embedding: one row per chunk."""
 
     __tablename__ = "chunks"
-    __table_args__ = (UniqueConstraint("document_id", "position"),)
+    __table_args__ = (
+        UniqueConstraint("document_id", "position"),
+        # Approximate nearest-neighbour index for cosine distance (the <=> operator).
+        # m / ef_construction are pgvector's defaults, written out so they are visible.
+        Index(
+            "ix_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_with={"m": 16, "ef_construction": 64},
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     document_id: Mapped[int] = mapped_column(

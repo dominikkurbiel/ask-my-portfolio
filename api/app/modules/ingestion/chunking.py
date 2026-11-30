@@ -8,6 +8,9 @@ information about which job and which document it belongs to.
 import re
 from dataclasses import dataclass
 
+# Bump whenever chunking logic changes: stored documents chunked by an older version are re-chunked
+CHUNKER_VERSION = 1
+
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*$")
 _CODE_FENCE = re.compile(r"^\s*```")
 # Leading spaces go too, so "text <!-- note --> more" doesn't end up with a double space
@@ -31,6 +34,11 @@ class Chunk:
         if not self.heading_path:
             return self.content
         return f"{' > '.join(self.heading_path)}{_PARAGRAPH_SEPARATOR}{self.content}"
+
+
+def chunking_fingerprint(max_chars: int) -> str:
+    """How a document was chunked, e.g. "markdown-v1/max-1500", stored next to its chunks."""
+    return f"markdown-v{CHUNKER_VERSION}/max-{max_chars}"
 
 
 def chunk_markdown(markdown: str, *, max_chars: int = 1500) -> list[Chunk]:
