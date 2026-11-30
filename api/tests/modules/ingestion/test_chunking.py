@@ -1,0 +1,401 @@
+from app.config import REPO_ROOT
+from app.modules.ingestion import Chunk, chunk_markdown
+
+SAMPLE_CV = REPO_ROOT / "content.example" / "cv.md"
+
+
+def paths(chunks: list[Chunk]) -> list[tuple[str, ...]]:
+    return [chunk.heading_path for chunk in chunks]
+
+
+# Headings and heading paths
+
+
+def test_nested_headings_build_full_heading_path() -> None:
+    markdown = "# Title\n\n## Section\n\n### Subsection\n\n#### Detail\n\nDeep text.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert len(chunks) == 1
+    assert chunks[0].heading_path == ("Title", "Section", "Subsection", "Detail")
+    assert chunks[0].content == "Deep text."
+
+
+def test_heading_text_is_stripped_of_hashes_and_whitespace() -> None:
+    markdown = "##    Spaced heading   \n\nBody.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks[0].heading_path == ("Spaced heading",)
+
+
+def test_all_six_heading_levels_are_recognised() -> None:
+    markdown = "# H1\n## H2\n### H3\n#### H4\n##### H5\n###### H6\nBody.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [("H1", "H2", "H3", "H4", "H5", "H6")]
+
+
+def test_hash_without_following_space_is_not_a_heading() -> None:
+    markdown = "## Tags\n\n#python #fastapi\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert len(chunks) == 1
+    assert chunks[0].heading_path == ("Tags",)
+    assert chunks[0].content == "#python #fastapi"
+
+
+def test_seven_hashes_are_not_a_heading() -> None:
+    markdown = "## Section\n\n####### not a heading\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [("Section",)]
+    assert chunks[0].content == "####### not a heading"
+
+
+def test_skipped_heading_level_keeps_only_existing_ancestors() -> None:
+    markdown = "# Title\n\n### Jumped\n\nText.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [("Title", "Jumped")]
+
+
+def test_sibling_heading_after_deeper_one_replaces_both_levels() -> None:
+    markdown = "# T\n## S\n### A\nText A.\n#### A1\nText A1.\n### B\nText B.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [
+        ("T", "S", "A"),
+        ("T", "S", "A", "A1"),
+        ("T", "S", "B"),
+    ]
+
+
+def test_higher_level_heading_resets_everything_below_it() -> None:
+    markdown = "# T\n## First\n### Deep\n#### Deeper\nDeep text.\n## Second\nSecond text.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [("T", "First", "Deep", "Deeper"), ("T", "Second")]
+
+
+# Text outside sub-sections
+
+
+def test_text_under_top_title_becomes_chunk_with_title_path() -> None:
+    markdown = "# Jane Doe\n\nIntro line.\n\n## Profile\n\nProfile text.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks[0] == Chunk(heading_path=("Jane Doe",), content="Intro line.")
+
+
+def test_text_before_any_heading_has_empty_path() -> None:
+    markdown = "Preamble text.\n\n# Title\n\nBody.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks[0] == Chunk(heading_path=(), content="Preamble text.")
+    assert chunks[1].heading_path == ("Title",)
+
+
+def test_markdown_without_headings_gives_single_chunk_with_empty_path() -> None:
+    markdown = "Just some text.\n\nAnd another paragraph.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks == [Chunk(heading_path=(), content="Just some text.\n\nAnd another paragraph.")]
+
+
+# Empty sections
+
+
+def test_heading_followed_directly_by_subheading_produces_no_chunk() -> None:
+    markdown = "# Title\n## Parent\n### Child\nChild text.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [("Title", "Parent", "Child")]
+
+
+def test_section_with_only_whitespace_produces_no_chunk() -> None:
+    markdown = "## Empty\n\n   \n\t\n\n## Full\n\nText.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [("Full",)]
+
+
+def test_trailing_heading_without_body_produces_no_chunk() -> None:
+    markdown = "## Full\n\nText.\n\n## Empty at the end\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [("Full",)]
+
+
+# HTML comments
+
+
+def test_inline_html_comment_is_removed() -> None:
+    markdown = "## Section\n\nVisible <!-- secret note --> text.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert len(chunks) == 1
+    assert "secret note" not in chunks[0].content
+    assert "<!--" not in chunks[0].content
+    assert chunks[0].content.startswith("Visible")
+    assert chunks[0].content.endswith("text.")
+
+
+def test_multiline_html_comment_is_removed() -> None:
+    markdown = (
+        "## Section\n\nBefore.\n\n<!--\nTODO: rewrite this\nsecond hidden line\n-->\n\nAfter.\n"
+    )
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks == [Chunk(heading_path=("Section",), content="Before.\n\nAfter.")]
+
+
+def test_section_with_only_a_comment_produces_no_chunk() -> None:
+    markdown = "## Hidden\n\n<!-- fill in later\nmaybe next week -->\n\n## Shown\n\nText.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [("Shown",)]
+
+
+# Whitespace and paragraphs
+
+
+def test_content_is_trimmed() -> None:
+    markdown = "## Section\n\n\n   Text with surrounding space.   \n\n\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks[0].content == "Text with surrounding space."
+
+
+def test_paragraphs_are_separated_by_single_blank_line() -> None:
+    markdown = "## Section\n\nFirst paragraph.\n\n\n\nSecond paragraph.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks[0].content == "First paragraph.\n\nSecond paragraph."
+
+
+def test_lines_within_a_paragraph_keep_their_line_breaks() -> None:
+    markdown = "## Section\n\n- first item\n- second item\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks[0].content == "- first item\n- second item"
+
+
+# Code fences
+
+
+def test_hash_lines_inside_code_fence_are_not_headings() -> None:
+    markdown = "## Setup\n\n```bash\n# install dependencies\nuv sync\n## not a heading\n```\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert len(chunks) == 1
+    assert chunks[0].heading_path == ("Setup",)
+    assert "# install dependencies" in chunks[0].content
+    assert "## not a heading" in chunks[0].content
+
+
+def test_heading_after_closed_code_fence_is_recognised_again() -> None:
+    markdown = "## Setup\n\n```\n# comment\n```\n\n## Usage\n\nRun it.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert paths(chunks) == [("Setup",), ("Usage",)]
+
+
+# Unicode
+
+
+def test_polish_characters_are_preserved() -> None:
+    markdown = (
+        "# Doświadczenie\n\n## Właściwości źródeł\n\nZażółć gęślą jaźń — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ.\n"
+    )
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks == [
+        Chunk(
+            heading_path=("Doświadczenie", "Właściwości źródeł"),
+            content="Zażółć gęślą jaźń — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ.",
+        )
+    ]
+
+
+# Splitting long sections
+
+
+def test_section_within_limit_is_not_split() -> None:
+    body = "a" * 100
+
+    chunks = chunk_markdown(f"## Section\n\n{body}\n", max_chars=100)
+
+    assert chunks == [Chunk(heading_path=("Section",), content=body)]
+
+
+def test_long_section_is_split_on_paragraph_boundaries_with_same_path() -> None:
+    paragraphs = [f"Paragraph {i} " + "x" * 30 for i in range(6)]
+    body = "\n\n".join(paragraphs)
+
+    chunks = chunk_markdown(f"# T\n## S\n\n{body}\n", max_chars=100)
+
+    assert len(chunks) > 1
+    assert all(chunk.heading_path == ("T", "S") for chunk in chunks)
+    assert all(len(chunk.content) <= 100 for chunk in chunks)
+    assert "\n\n".join(chunk.content for chunk in chunks) == body
+
+
+def test_paragraphs_are_packed_greedily() -> None:
+    # 40 chars each: two fit in 100 (40 + 2 + 40 = 82), three do not (124)
+    paragraphs = [str(i) * 40 for i in range(5)]
+    body = "\n\n".join(paragraphs)
+
+    chunks = chunk_markdown(f"## S\n\n{body}\n", max_chars=100)
+
+    assert [chunk.content for chunk in chunks] == [
+        f"{paragraphs[0]}\n\n{paragraphs[1]}",
+        f"{paragraphs[2]}\n\n{paragraphs[3]}",
+        paragraphs[4],
+    ]
+
+
+def test_split_chunks_keep_document_order_before_next_section() -> None:
+    paragraphs = [str(i) * 60 for i in range(3)]
+    body = "\n\n".join(paragraphs)
+    markdown = f"## Long\n\n{body}\n\n## Next\n\nAfter.\n"
+
+    chunks = chunk_markdown(markdown, max_chars=100)
+
+    assert [chunk.content for chunk in chunks] == [*paragraphs, "After."]
+    assert paths(chunks) == [("Long",), ("Long",), ("Long",), ("Next",)]
+
+
+def test_oversized_paragraph_is_split_at_whitespace_without_losing_text() -> None:
+    words = [f"word{i:02d}" for i in range(40)]
+    paragraph = " ".join(words)
+
+    chunks = chunk_markdown(f"## S\n\n{paragraph}\n", max_chars=50)
+
+    assert len(chunks) > 1
+    assert all(len(chunk.content) <= 50 for chunk in chunks)
+    assert " ".join(chunk.content for chunk in chunks) == paragraph
+
+
+def test_oversized_paragraph_never_cuts_words_in_half() -> None:
+    words = [f"słowo{i:02d}" for i in range(40)]
+    paragraph = " ".join(words)
+
+    chunks = chunk_markdown(f"## S\n\n{paragraph}\n", max_chars=50)
+
+    pieces = [word for chunk in chunks for word in chunk.content.split()]
+    assert pieces == words
+
+
+def test_oversized_paragraph_sits_between_normally_packed_paragraphs() -> None:
+    long_paragraph = " ".join(["word"] * 40)  # 199 chars
+    body = f"Short intro.\n\n{long_paragraph}\n\nShort outro."
+
+    chunks = chunk_markdown(f"## S\n\n{body}\n", max_chars=50)
+
+    assert chunks[0].content.startswith("Short intro.")
+    assert chunks[-1].content.endswith("Short outro.")
+    assert all(len(chunk.content) <= 50 for chunk in chunks)
+    all_words = [word for chunk in chunks for word in chunk.content.split()]
+    assert all_words == body.split()
+
+
+# Chunk.text
+
+
+def test_text_joins_heading_path_and_content() -> None:
+    chunk = Chunk(heading_path=("Jane Doe", "Work experience", "Acme"), content="Built things.")
+
+    assert chunk.text == "Jane Doe > Work experience > Acme\n\nBuilt things."
+
+
+def test_text_with_single_heading() -> None:
+    chunk = Chunk(heading_path=("Profile",), content="Engineer.")
+
+    assert chunk.text == "Profile\n\nEngineer."
+
+
+def test_text_with_empty_path_is_just_content() -> None:
+    chunk = Chunk(heading_path=(), content="Loose text.")
+
+    assert chunk.text == "Loose text."
+
+
+# Empty input
+
+
+def test_empty_markdown_returns_no_chunks() -> None:
+    assert chunk_markdown("") == []
+
+
+def test_whitespace_only_markdown_returns_no_chunks() -> None:
+    assert chunk_markdown("  \n\n\t \n") == []
+
+
+def test_headings_only_markdown_returns_no_chunks() -> None:
+    assert chunk_markdown("# Title\n## Section\n### Sub\n") == []
+
+
+# Document order
+
+
+def test_chunks_come_out_in_document_order() -> None:
+    markdown = "Intro.\n# A\nText A.\n## B\nText B.\n## C\nText C.\n# D\nText D.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert [chunk.content for chunk in chunks] == [
+        "Intro.",
+        "Text A.",
+        "Text B.",
+        "Text C.",
+        "Text D.",
+    ]
+
+
+# Sample CV
+
+
+def test_sample_cv_has_nested_billing_service_chunk() -> None:
+    chunks = chunk_markdown(SAMPLE_CV.read_text(encoding="utf-8"))
+
+    billing = [chunk for chunk in chunks if chunk.heading_path[-1:] == ("Billing service",)]
+    assert len(billing) == 1
+    assert "Work experience" in billing[0].heading_path
+    assert len(billing[0].heading_path) == 4
+
+
+def test_sample_cv_heading_without_own_body_produces_no_chunk() -> None:
+    chunks = chunk_markdown(SAMPLE_CV.read_text(encoding="utf-8"))
+
+    assert all(chunk.heading_path[-1:] != ("Work experience",) for chunk in chunks)
+
+
+def test_sample_cv_chunks_are_non_empty_and_within_default_limit() -> None:
+    chunks = chunk_markdown(SAMPLE_CV.read_text(encoding="utf-8"))
+
+    assert chunks
+    assert all(chunk.content for chunk in chunks)
+    assert all(chunk.content == chunk.content.strip() for chunk in chunks)
+    assert all(len(chunk.content) <= 1500 for chunk in chunks)
