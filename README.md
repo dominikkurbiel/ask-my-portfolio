@@ -23,6 +23,7 @@ Retrieval-augmented generation (RAG):
 | ---------- | -------------------------------------------------------------------------- |
 | API        | Python 3.13, FastAPI, Pydantic v2, SQLAlchemy 2 (async), Alembic            |
 | Data       | PostgreSQL 17 + pgvector                                                    |
+| Embeddings | fastembed, local multilingual `paraphrase-multilingual-mpnet-base-v2` (768 dims) |
 | LLM        | Claude (Anthropic SDK), Haiku by default, model switchable at runtime _(planned)_ |
 | Web        | Next.js 16, React 19, TanStack Query, client generated from OpenAPI (orval) |
 | Quality    | ruff, pyright (strict), pytest + testcontainers, Vitest, GitHub Actions     |
@@ -47,7 +48,14 @@ cd web && pnpm dev          # web on http://localhost:3001
 ```
 
 `uv run` installs Python 3.13 and the dependencies on first use. API docs: http://localhost:8000/api/docs.
-Other API tasks (`check`, `test`, `format`, `openapi`, ...): `cd api && uv run poe`.
+
+To index the content (re-run it after editing `content/`; only changed chunks are embedded again):
+
+```bash
+cd api && uv run poe index  # downloads the embedding model (~1 GB) on first run
+```
+
+Other API tasks (`check`, `test`, `format`, `openapi`, `eval-retrieval`, ...): `cd api && uv run poe`.
 
 ## Your own content
 
@@ -74,7 +82,7 @@ docker-compose.yml   local PostgreSQL + pgvector
 ## Roadmap
 
 - [x] Setup: FastAPI, Next.js, PostgreSQL + pgvector, OpenAPI client generation, CI
-- [ ] Indexing: CV and about-me markdown, local multilingual embeddings
+- [x] Indexing: CV and about-me markdown, local multilingual embeddings
 - [ ] Vector search
 - [ ] Answers with citations, model registry, cost tracking, daily budget
 - [ ] Streaming chat UI with feedback
