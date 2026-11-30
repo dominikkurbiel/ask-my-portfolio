@@ -28,6 +28,8 @@ class DocumentRecord(Base):
     path: Mapped[str] = mapped_column(Text)
     # sha256 of the file: an unchanged file is skipped when re-indexing
     content_hash: Mapped[str] = mapped_column(String(64))
+    # How the file was chunked (chunker version + max_chars): a change forces re-chunking
+    chunking: Mapped[str] = mapped_column(String(100))
     indexed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

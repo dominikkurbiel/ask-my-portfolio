@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.modules.embeddings import Embedder, Vector
-from app.modules.ingestion.chunking import chunk_markdown
+from app.modules.ingestion.chunking import chunk_markdown, chunking_fingerprint
 from app.modules.ingestion.models import EMBEDDING_DIMENSIONS, ChunkRecord, DocumentRecord
 from app.modules.ingestion.sources import SourceFile
 
@@ -52,12 +52,15 @@ async def index_documents(
     )
     remaining = {document.path: document for document in stored}
 
+    chunking = chunking_fingerprint(max_chars)
     added = updated = unchanged = embedded = reused = 0
     for file in files:
         file_hash = _sha256(file.text)
         document = remaining.pop(file.path, None)
 
-        if document is not None and _is_up_to_date(document, file_hash, embedder.model_name):
+        if document is not None and _is_up_to_date(
+            document, file_hash, chunking, embedder.model_name
+        ):
             unchanged += 1
             continue
 
@@ -102,7 +105,11 @@ async def index_documents(
         if document is None:
             session.add(
                 DocumentRecord(
-                    source=source, path=file.path, content_hash=file_hash, chunks=records
+                    source=source,
+                    path=file.path,
+                    content_hash=file_hash,
+                    chunking=chunking,
+                    chunks=records,
                 )
             )
             added += 1
@@ -111,6 +118,7 @@ async def index_documents(
             document.chunks.clear()
             await session.flush()
             document.content_hash = file_hash
+            document.chunking = chunking
             document.chunks.extend(records)
             updated += 1
 
@@ -152,9 +160,14 @@ def _check_vectors(vectors: Sequence[Vector], *, expected_count: int) -> None:
         )
 
 
-def _is_up_to_date(document: DocumentRecord, file_hash: str, model_name: str) -> bool:
-    return document.content_hash == file_hash and all(
-        chunk.embedding_model == model_name for chunk in document.chunks
+def _is_up_to_date(
+    document: DocumentRecord, file_hash: str, chunking: str, model_name: str
+) -> bool:
+    """Same file, chunked the same way, embedded by the same model: nothing to do."""
+    return (
+        document.content_hash == file_hash
+        and document.chunking == chunking
+        and all(chunk.embedding_model == model_name for chunk in document.chunks)
     )
 
 

@@ -31,6 +31,7 @@ async def test_chunks_are_stored_and_ordered_by_cosine_distance(session: AsyncSe
         source="test",
         path="cv.md",
         content_hash="doc-hash",
+        chunking="test",
         chunks=[chunk(0, one_hot(0)), chunk(1, one_hot(1))],
     )
     session.add(document)
@@ -48,7 +49,11 @@ async def test_chunks_are_stored_and_ordered_by_cosine_distance(session: AsyncSe
 
 async def test_deleting_a_document_deletes_its_chunks(session: AsyncSession) -> None:
     document = DocumentRecord(
-        source="test", path="about.md", content_hash="doc-hash", chunks=[chunk(0, one_hot(0))]
+        source="test",
+        path="about.md",
+        content_hash="doc-hash",
+        chunking="test",
+        chunks=[chunk(0, one_hot(0))],
     )
     session.add(document)
     await session.flush()
