@@ -1,24 +1,12 @@
 """The documents and chunks tables on a real PostgreSQL + pgvector."""
 
-from collections.abc import AsyncIterator
-
 import pytest
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db import create_engine
 from app.modules.ingestion import EMBEDDING_DIMENSIONS, ChunkRecord, DocumentRecord
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture
-async def session(database_url: str) -> AsyncIterator[AsyncSession]:
-    engine = create_engine(database_url)
-    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-        yield session
-        await session.rollback()
-    await engine.dispose()
 
 
 def one_hot(index: int) -> list[float]:
