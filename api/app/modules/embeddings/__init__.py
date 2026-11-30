@@ -7,7 +7,7 @@ from app.modules.embeddings.port import Embedder, Vector
 
 
 def create_embedder(settings: Settings) -> Embedder:
-    """The embedder the app uses, chosen by configuration."""
+    """The embedder the app uses: fastembed with the model from settings."""
     return FastEmbedEmbedder(settings.embedding_model, settings.embedding_cache_dir)
 
 

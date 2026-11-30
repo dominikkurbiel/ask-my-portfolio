@@ -6,11 +6,11 @@ take the nearest chunks for each question and compare them with the labels.
     uv run poe eval-retrieval                     # private set about the real content
     uv run poe eval-retrieval --dataset <file>    # another labelled set
 
-Dataset format (YAML):
+Dataset format (YAML), see the public example evals/retrieval.example.yaml:
     questions:
-      - question: "Can he work hybrid?"
-        expected: ["about.md: What he is looking for"]   # "<file>: <last heading>"
-      - question: "How much does he earn?"
+      - question: "Can Jane work hybrid?"
+        expected: ["about.md: What she is looking for"]  # "<file>: <last heading>"
+      - question: "How much does Jane earn?"
         expected: []                                     # the answer is not in the content
 """
 
@@ -61,6 +61,12 @@ class QuestionResult:
 
 
 def load_questions(path: Path) -> list[Question]:
+    if not path.is_file():
+        raise SystemExit(
+            f"No eval questions at {path}. Write your own (it is git-ignored) or try the public "
+            "example: CONTENT_DIR=<repo>/content.example uv run poe eval-retrieval "
+            "--dataset ../evals/retrieval.example.yaml"
+        )
     data = yaml.safe_load(path.read_text("utf-8"))
     return [
         Question(text=str(item["question"]), expected=frozenset(map(str, item["expected"])))
