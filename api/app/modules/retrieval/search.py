@@ -1,8 +1,9 @@
 """Semantic search: the chunks whose embeddings are closest to the question's."""
 
+import math
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.embeddings import Embedder
@@ -11,6 +12,10 @@ from app.modules.ingestion import ChunkRecord, DocumentRecord
 # Measured with the retrieval eval: the top 5 covers every answerable question of the set,
 # while the top 3 misses two of eight. Claude filters out the irrelevant extra chunks.
 DEFAULT_LIMIT = 5
+
+
+class EmptyQueryError(ValueError):
+    """The question is empty or only whitespace."""
 
 
 @dataclass(frozen=True)
@@ -32,15 +37,25 @@ async def search_chunks(
     limit: int = DEFAULT_LIMIT,
     min_score: float | None = None,
 ) -> list[SearchResult]:
-    """The `limit` chunks most similar to `query`, best first."""
+    """The `limit` chunks most similar to `query`, best first.
+
+    The HNSW index is approximate, so which of several equally scored chunks make the cut at
+    the limit isn't guaranteed; within the returned set, equal scores are ordered by chunk id.
+    """
     if not query.strip():
-        raise ValueError("The search query is empty")
+        raise EmptyQueryError("The search query is empty")
     if limit < 1:
         raise ValueError("limit must be at least 1")
 
     query_vector = await embedder.embed_query(query)
     # pgvector's <=> operator: cosine distance = 1 - cosine similarity
     distance = ChunkRecord.embedding.cosine_distance(query_vector).label("distance")
+
+    # An HNSW scan returns its nearest candidates first and only then applies the WHERE filter
+    # below. If most candidates belong to another embedding model (e.g. while re-indexing with a
+    # new model), fewer than `limit` rows would come back. Iterative scans keep searching until
+    # enough rows pass the filter (pgvector >= 0.8); relaxed order is fine, we re-sort below.
+    await session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
 
     nearest = (
         select(
@@ -59,20 +74,24 @@ async def search_chunks(
         .limit(limit)
         .subquery()
     )
-    # Re-sort the few found rows so equal scores always come back in the same order
+    # Re-sort the found rows: exact order (the scan may be relaxed) and stable ties by id
     rows = await session.execute(select(nearest).order_by(nearest.c.distance, nearest.c.id))
 
-    results = [
-        SearchResult(
-            chunk_id=row.id,
-            source=row.source,
-            document_path=row.path,
-            heading_path=tuple(row.heading_path),
-            content=row.content,
-            score=1 - float(row.distance),
+    results: list[SearchResult] = []
+    for row in rows:
+        score = 1 - float(row.distance)
+        if math.isnan(score):  # a zero vector has no direction, so no similarity
+            continue
+        if min_score is not None and score < min_score:
+            continue
+        results.append(
+            SearchResult(
+                chunk_id=row.id,
+                source=row.source,
+                document_path=row.path,
+                heading_path=tuple(row.heading_path),
+                content=row.content,
+                score=score,
+            )
         )
-        for row in rows
-    ]
-    if min_score is not None:
-        results = [result for result in results if result.score >= min_score]
     return results

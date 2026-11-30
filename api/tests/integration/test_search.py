@@ -1,10 +1,11 @@
 """Semantic search over stored chunks (cosine similarity in pgvector) on a real database."""
 
 import math
+import random
 from collections.abc import Sequence
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import REPO_ROOT
@@ -398,6 +399,46 @@ async def test_chunks_embedded_by_another_model_are_never_returned(
     results = await search_chunks(session, StubEmbedder(), QUERY)
 
     assert [result.content for result in results] == ["current model"]
+
+
+def around_query(similarity: float, seed: int) -> Vector:
+    """A random-looking vector at the given cosine similarity with the query (axis 0).
+
+    Realistic, varied vectors matter here: HNSW builds a well-connected graph from them,
+    unlike a handful of hand-made axis vectors.
+    """
+    rng = random.Random(seed)  # noqa: S311 (test data, not security)
+    rest = [rng.gauss(0, 1) for _ in range(EMBEDDING_DIMENSIONS - 1)]
+    norm = math.sqrt(sum(x * x for x in rest))
+    scale = math.sqrt(1 - similarity**2) / norm
+    return [similarity, *(x * scale for x in rest)]
+
+
+async def test_model_filter_still_fills_the_limit_when_hnsw_is_used(session: AsyncSession) -> None:
+    # 120 chunks of another model sit right next to the query; ours are further away. An HNSW
+    # scan looks at ~40 nearest candidates and filters afterwards, so without iterative scans
+    # every candidate would be filtered out and nothing would come back.
+    await add_document(
+        session,
+        path="old.md",
+        embedding_model="another-model",
+        chunks=[(f"old {i}", around_query(0.9, seed=i)) for i in range(120)],
+    )
+    await add_document(
+        session,
+        path="cv.md",
+        chunks=[(f"current {i}", around_query(0.5, seed=1000 + i)) for i in range(5)],
+    )
+    # Make the planner use the HNSW index even on this small table
+    await session.execute(text("SET LOCAL enable_seqscan = off"))
+    await session.execute(text("SET LOCAL enable_sort = off"))
+
+    results = await search_chunks(session, StubEmbedder(), QUERY)
+
+    # HNSW is approximate, so how many of the 5 are found depends on the graph (other tests'
+    # rows live in the same index). The bug this guards against returns none at all.
+    assert results
+    assert all(result.content.startswith("current") for result in results)
 
 
 async def test_only_another_models_chunks_stored_returns_nothing(session: AsyncSession) -> None:
