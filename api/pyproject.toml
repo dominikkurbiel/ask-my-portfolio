@@ -43,6 +43,10 @@ sequence = [
 help = "Apply database migrations"
 cmd = "alembic upgrade head"
 
+[tool.poe.tasks.index]
+help = "Index the content folder into the database (only changed files and chunks are embedded)"
+sequence = [{ ref = "migrate" }, { cmd = "python -m app.modules.ingestion.cli" }]
+
 [tool.poe.tasks.test]
 help = "Run all tests (integration tests need Docker)"
 cmd = "pytest"
