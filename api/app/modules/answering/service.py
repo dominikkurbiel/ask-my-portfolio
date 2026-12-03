@@ -18,6 +18,7 @@ from app.modules.llm import (
     TextDelta,
     Usage,
     cost_usd,
+    estimate_max_cost_usd,
 )
 from app.modules.retrieval import DEFAULT_LIMIT, SearchResult, search_chunks
 
@@ -36,6 +37,8 @@ class AnswerStarted:
     """Always the first event: the chunks sent to the model (for telemetry and debugging)."""
 
     retrieved: tuple[SearchResult, ...]
+    # The request's cost ceiling: what telemetry logs if the call never reports its usage
+    max_cost_usd: Decimal
 
 
 @dataclass(frozen=True)
@@ -103,7 +106,7 @@ async def answer(
     if before_model_call is not None:
         await before_model_call(request)
 
-    yield AnswerStarted(retrieved=tuple(results))
+    yield AnswerStarted(retrieved=tuple(results), max_cost_usd=estimate_max_cost_usd(request))
 
     async for event in llm.stream(request):
         match event:

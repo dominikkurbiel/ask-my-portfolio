@@ -3,7 +3,7 @@
 import asyncio
 import time
 from collections.abc import AsyncGenerator, AsyncIterable, Callable
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -40,6 +40,8 @@ async def record_llm_request(
     first_text_at: float | None = None
     texts: list[str] = []
     retrieved: list[dict[str, Any]] = []
+    # Set once the model is about to be called: its cost ceiling
+    max_cost_usd: Decimal | None = None
     done: AnswerDone | None = None
     status = RequestStatus.ERROR
     error: str | None = None
@@ -48,6 +50,7 @@ async def record_llm_request(
         async for event in events:
             match event:
                 case AnswerStarted():
+                    max_cost_usd = event.max_cost_usd
                     retrieved = [
                         {
                             "chunk_id": result.chunk_id,
@@ -86,6 +89,7 @@ async def record_llm_request(
             status=status,
             error=error,
             done=done,
+            max_cost_usd=max_cost_usd,
             answer="".join(texts),
             retrieved=retrieved,
             duration_ms=_ms(ended_at - started_at),
@@ -104,12 +108,13 @@ def _record(
     status: RequestStatus,
     error: str | None,
     done: AnswerDone | None,
+    max_cost_usd: Decimal | None,
     answer: str,
     retrieved: list[dict[str, Any]],
     duration_ms: int,
     time_to_first_token_ms: int | None,
 ) -> LLMRequestRecord:
-    # Usage and cost exist only for a finished answer; a failed call is logged at zero
+    # Token counts exist only for a finished answer
     usage = done.usage if done is not None else Usage(input_tokens=0, output_tokens=0)
     return LLMRequestRecord(
         question=question,
@@ -122,7 +127,7 @@ def _record(
         cache_read_input_tokens=usage.cache_read_input_tokens,
         cache_write_5m_input_tokens=usage.cache_write_5m_input_tokens,
         cache_write_1h_input_tokens=usage.cache_write_1h_input_tokens,
-        cost_usd=done.cost_usd if done is not None else Decimal(0),
+        cost_usd=_cost(done, max_cost_usd),
         time_to_first_token_ms=time_to_first_token_ms,
         duration_ms=duration_ms,
         answer=answer,
@@ -142,6 +147,24 @@ async def _save(sessionmaker: async_sessionmaker[AsyncSession], record: LLMReque
     # Its own session and transaction: the log survives whatever the caller does with theirs
     async with sessionmaker() as session, session.begin():
         session.add(record)
+
+
+def _cost(done: AnswerDone | None, max_cost_usd: Decimal | None) -> Decimal:
+    """The real cost of a finished call; otherwise the ceiling if the model was reached, else 0.
+
+    Fail closed: a call that failed or was abandoned after reaching the model was billed for
+    what it read and wrote so far, but reported no usage. Logging it at 0 would let a client
+    that drops every connection early bypass the daily budget.
+    """
+    if done is not None:
+        return done.cost_usd
+    if max_cost_usd is None:
+        return Decimal(0)
+    # The column keeps 8 decimals: round up so storage never understates the ceiling
+    return max_cost_usd.quantize(_EIGHT_DECIMALS, rounding=ROUND_CEILING)
+
+
+_EIGHT_DECIMALS = Decimal("0.00000001")
 
 
 def _ms(seconds: float) -> int:

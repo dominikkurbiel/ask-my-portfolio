@@ -1,6 +1,5 @@
 """Checks that run before the model is called: each one can stop a request that would cost money."""
 
-import math
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -8,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.guardrails.settings import RuntimeSettings
-from app.modules.llm import LLMRequest, Usage, cost_usd
+from app.modules.llm import LLMRequest, estimate_max_cost_usd
 from app.modules.telemetry import LLMRequestRecord
 
 MAX_QUESTION_CHARS = 500
@@ -40,26 +39,6 @@ def check_question(question: str, settings: RuntimeSettings) -> None:
         raise QuestionTooLongError
 
 
-def estimate_max_cost_usd(request: LLMRequest) -> Decimal:
-    """A pessimistic ceiling for the cost of `request`, known before the call.
-
-    The exact token count is only known afterwards, so: about one token per two characters
-    (real text averages more characters per token), every prompt token at the cache write price
-    (dearer than plain input) and the full max_tokens of output.
-    """
-    chars = (
-        len(request.system)
-        + sum(len(document.title) + len(document.text) for document in request.documents)
-        + len(request.question)
-    )
-    ceiling = Usage(
-        input_tokens=0,
-        output_tokens=request.max_tokens,
-        cache_write_5m_input_tokens=math.ceil(chars / 2),
-    )
-    return cost_usd(request.model, ceiling)
-
-
 async def spent_today_usd(session: AsyncSession, *, now: datetime) -> Decimal:
     """What the model calls cost since midnight UTC of `now`."""
     if now.tzinfo is None:
@@ -78,8 +57,11 @@ async def check_budget(
 ) -> None:
     """Stop the request if, even at its worst, it could take today's spending over the budget.
 
-    Two requests at the same instant can both pass (a race); the overshoot is at most one
-    request's cost, and the spend limit in the Anthropic console is the hard ceiling.
+    Known race: a request's cost is recorded only when its stream ends, so every request still
+    streaming is invisible here and concurrent requests all pass against the same total. The
+    overshoot grows with the number of parallel requests (about $0.0012 each on Haiku). Before
+    the public launch (stage 9) this becomes a reservation taken under a database lock; until
+    then the spend limit in the Anthropic console is the hard ceiling.
     """
     spent = await spent_today_usd(session, now=now)
     if spent + estimate_max_cost_usd(request) > settings.daily_budget_usd:

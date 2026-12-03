@@ -8,7 +8,6 @@ from app.modules.guardrails.checks import (
     QuestionTooLongError,
     check_budget,
     check_question,
-    estimate_max_cost_usd,
     spent_today_usd,
 )
 from app.modules.guardrails.settings import (
@@ -19,6 +18,7 @@ from app.modules.guardrails.settings import (
     Setting,
     load_runtime_settings,
 )
+from app.modules.llm import estimate_max_cost_usd  # re-exported: guardrails use it
 
 __all__ = [
     "DEFAULT_RUNTIME_SETTINGS",

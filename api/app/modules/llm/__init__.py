@@ -1,6 +1,7 @@
 """LLM: the models the app can call, how it talks to them, and what each call costs."""
 
 from app.modules.llm.costs import Usage, cost_usd
+from app.modules.llm.estimate import estimate_max_cost_usd
 from app.modules.llm.port import (
     CitationDelta,
     Completed,
@@ -32,5 +33,6 @@ __all__ = [
     "TextDelta",
     "Usage",
     "cost_usd",
+    "estimate_max_cost_usd",
     "get_model",
 ]

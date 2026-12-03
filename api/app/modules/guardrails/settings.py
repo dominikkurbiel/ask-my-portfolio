@@ -40,6 +40,9 @@ class Setting:
     default: Any
     description: str
     check: Callable[[Any], bool] | None = None  # an extra rule on top of the type
+    # The value to use when the stored one is invalid; None means the default. Safety switches
+    # fail closed: an invalid "enabled" turns the assistant off rather than leaving it on.
+    on_invalid: Any = None
 
 
 SETTINGS: tuple[Setting, ...] = (
@@ -62,6 +65,7 @@ SETTINGS: tuple[Setting, ...] = (
         kind=bool,
         default=True,
         description="Kill switch: off stops every call to the model",
+        on_invalid=False,
     ),
 )
 
@@ -122,4 +126,6 @@ async def load_runtime_settings(session: AsyncSession) -> RuntimeSettings:
             overrides[record.key] = _decode(setting, record.value)
         except InvalidSettingError as error:
             logger.warning("Ignoring invalid setting %r: %s", record.key, error)
+            if setting.on_invalid is not None:
+                overrides[record.key] = setting.on_invalid
     return replace(DEFAULT_RUNTIME_SETTINGS, **overrides)
