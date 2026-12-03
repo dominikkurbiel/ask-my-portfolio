@@ -5,6 +5,7 @@ description = "API of Ask my portfolio: RAG assistant answering questions about 
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
+    "anthropic>=2.16.0",
     "fastapi>=0.165.0",
     "fastembed>=0.9.1",
     "pgvector>=0.5.1",
@@ -48,6 +49,10 @@ cmd = "alembic upgrade head"
 [tool.poe.tasks.index]
 help = "Index the content folder into the database (only changed files and chunks are embedded)"
 sequence = [{ ref = "migrate" }, { cmd = "python -m app.modules.ingestion.cli" }]
+
+[tool.poe.tasks.ask]
+help = "Ask the assistant a question with the real model (costs a fraction of a cent)"
+cmd = "python -m app.modules.assistant.cli"
 
 [tool.poe.tasks.eval-retrieval]
 help = "Compare embedding models on labelled questions (default: evals/private/retrieval.yaml)"

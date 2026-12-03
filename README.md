@@ -24,7 +24,7 @@ Retrieval-augmented generation (RAG):
 | API        | Python 3.13, FastAPI, Pydantic v2, SQLAlchemy 2 (async), Alembic            |
 | Data       | PostgreSQL 17 + pgvector                                                    |
 | Embeddings | fastembed, local multilingual `paraphrase-multilingual-mpnet-base-v2` (768 dims) |
-| LLM        | Claude (Anthropic SDK), Haiku by default, model switchable at runtime _(planned)_ |
+| LLM        | Claude (Anthropic SDK) with native citations: Haiku 5.5 by default, Sonnet 5.5 / Opus 5.5 selectable in runtime settings |
 | Web        | Next.js 16, React 19, TanStack Query, client generated from OpenAPI (orval) |
 | Quality    | ruff, pyright (strict), pytest + testcontainers, Vitest, GitHub Actions     |
 
@@ -58,6 +58,16 @@ cd api && uv run poe index  # downloads the embedding model (~1 GB) on first run
 To see what a question retrieves (development only, with the API running):
 http://localhost:8000/api/debug/search?q=Which%20backend%20technologies%20does%20she%20know
 
+To ask the assistant from the terminal, set `OWNER_NAME` and `ANTHROPIC_API_KEY` in `.env` (a key from
+platform.claude.com; set a monthly spend limit there and keep auto-reload off), then:
+
+```bash
+cd api && uv run poe ask "Did she build a billing service?"   # real model, a fraction of a cent
+```
+
+The answer streams with its cited sources, tokens and cost. Every call goes through the guardrails
+(kill switch, 500-character questions, a daily budget, $1 by default) and is logged in `llm_requests`.
+
 Other API tasks (`check`, `test`, `format`, `openapi`, `eval-retrieval`, ...): `cd api && uv run poe`.
 
 ## Your own content
@@ -87,7 +97,7 @@ docker-compose.yml   local PostgreSQL + pgvector
 - [x] Setup: FastAPI, Next.js, PostgreSQL + pgvector, OpenAPI client generation, CI
 - [x] Indexing: CV and about-me markdown, local multilingual embeddings
 - [x] Vector search (top 5 chunks by cosine similarity, HNSW index)
-- [ ] Answers with citations, model registry, cost tracking, daily budget
+- [x] Answers with citations, model registry, cost tracking, daily budget
 - [ ] Streaming chat UI with feedback
 - [ ] Admin panel: conversations, traces, costs, runtime settings (GitHub OAuth)
 - [ ] Indexing GitHub repositories, code chunked by functions with permalinks to lines

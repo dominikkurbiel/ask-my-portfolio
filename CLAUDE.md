@@ -55,7 +55,7 @@ cd api && uv run poe check   # everything CI checks on the API (list all tasks: 
 2. Web: `pnpm format:check && pnpm typecheck && pnpm test && pnpm build`
 3. OpenAPI schema and generated client are up to date (see above).
 4. **Review before every pull request:** run the `code-reviewer` subagent on the branch's changes.
-   When the changes touch LLM calls, prompts, ingestion, admin or auth, also run `security-reviewer`
-   (once it exists). Fix the important findings, and list what was reviewed and fixed in the PR
+   When the changes touch LLM calls, prompts, retrieval or ingestion, admin, auth or settings, also
+   run `security-reviewer`. Fix the important findings, and list what was reviewed and fixed in the PR
    description.
 5. Don't commit, push or open a PR unless asked.
