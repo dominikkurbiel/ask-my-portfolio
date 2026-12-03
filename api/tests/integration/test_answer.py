@@ -11,6 +11,7 @@ from app.modules.answering import (
     AnswerCitation,
     AnswerDone,
     AnswerEvent,
+    AnswerStarted,
     AnswerText,
     Source,
     answer,
@@ -114,6 +115,19 @@ async def run(
     return events, llm
 
 
+def started_of(events: Sequence[AnswerEvent]) -> AnswerStarted:
+    first = events[0]
+    assert isinstance(first, AnswerStarted)
+    return first
+
+
+def between(events: Sequence[AnswerEvent]) -> list[AnswerEvent]:
+    """The events after AnswerStarted and before AnswerDone: what came from the model."""
+    assert isinstance(events[0], AnswerStarted)
+    assert isinstance(events[-1], AnswerDone)
+    return list(events[1:-1])
+
+
 def done_of(events: Sequence[AnswerEvent]) -> AnswerDone:
     last = events[-1]
     assert isinstance(last, AnswerDone)
@@ -203,7 +217,7 @@ async def test_text_deltas_become_answer_text_in_order(session: AsyncSession) ->
         session, [TextDelta("Yes, "), TextDelta("she built "), TextDelta("it."), completed()]
     )
 
-    assert events[:-1] == [AnswerText("Yes, "), AnswerText("she built "), AnswerText("it.")]
+    assert between(events) == [AnswerText("Yes, "), AnswerText("she built "), AnswerText("it.")]
 
 
 # Citations
@@ -220,7 +234,7 @@ async def test_citation_of_a_sent_chunk_becomes_answer_citation_with_its_source(
         [TextDelta("Yes."), cite(best, "Built a billing service handling payments"), completed()],
     )
 
-    assert events[1] == AnswerCitation(
+    assert between(events)[1] == AnswerCitation(
         source=source_of(best), cited_text="Built a billing service handling payments"
     )
 
@@ -234,7 +248,7 @@ async def test_citation_source_carries_document_path_and_heading_path(
 
     events, _ = await run(session, [cite(experience), completed()])
 
-    citation = events[0]
+    citation = between(events)[0]
     assert isinstance(citation, AnswerCitation)
     assert citation.source == Source(
         chunk_id=experience.chunk_id,
@@ -251,7 +265,7 @@ async def test_citation_of_an_unknown_chunk_id_is_dropped(session: AsyncSession)
         [TextDelta("Yes."), CitationDelta("chunk:999999", "made up"), completed()],
     )
 
-    assert events[:-1] == [AnswerText("Yes.")]
+    assert between(events) == [AnswerText("Yes.")]
     assert done_of(events).sources == ()
 
 
@@ -266,7 +280,7 @@ async def test_citation_of_a_stored_chunk_that_was_not_sent_is_dropped(
         session, [TextDelta("Yes."), cite(not_sent), cite(sent), completed()], limit=1
     )
 
-    assert events[:-1] == [AnswerText("Yes."), AnswerCitation(source_of(sent), "cited")]
+    assert between(events) == [AnswerText("Yes."), AnswerCitation(source_of(sent), "cited")]
     assert done_of(events).sources == (source_of(sent),)
 
 
@@ -281,7 +295,7 @@ async def test_citation_with_a_source_that_is_not_a_sent_chunk_is_dropped(
 
     events, _ = await run(session, [CitationDelta(source, "anything"), completed()])
 
-    assert len(events) == 1
+    assert between(events) == []
     assert done_of(events).sources == ()
 
 
@@ -301,13 +315,103 @@ async def test_text_and_citations_keep_their_relative_order(session: AsyncSessio
         ],
     )
 
-    assert events[:-1] == [
+    assert between(events) == [
         AnswerText("She built a billing service"),
         AnswerCitation(source_of(first), "billing"),
         AnswerText(" and likes"),
         AnswerText(" climbing."),
         AnswerCitation(source_of(second), "climbing"),
     ]
+
+
+# Announcing what was retrieved
+
+
+async def test_answer_starts_with_started_listing_the_retrieved_chunks(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+    results = await retrieve(session)
+
+    events, _ = await run(session, [TextDelta("Yes."), completed()])
+
+    assert events[0] == AnswerStarted(retrieved=tuple(results))
+
+
+async def test_answer_yields_exactly_one_started_event(session: AsyncSession) -> None:
+    await index_sample(session)
+
+    events, _ = await run(session, [TextDelta("Yes, "), TextDelta("she did."), completed()])
+
+    assert sum(isinstance(event, AnswerStarted) for event in events) == 1
+
+
+async def test_started_matches_the_documents_sent_to_the_model_in_order(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+
+    events, llm = await run(session, [completed()])
+
+    (request,) = llm.requests
+    retrieved = started_of(events).retrieved
+    assert len(retrieved) == len(request.documents)
+    assert [f"chunk:{result.chunk_id}" for result in retrieved] == [
+        document.source for document in request.documents
+    ]
+
+
+async def test_started_keeps_the_scores_of_the_retrieved_chunks(session: AsyncSession) -> None:
+    await index_sample(session)
+    results = await retrieve(session)
+
+    events, _ = await run(session, [completed()])
+
+    assert [r.score for r in started_of(events).retrieved] == [r.score for r in results]
+
+
+async def test_started_honours_the_retrieval_limit(session: AsyncSession) -> None:
+    await index_sample(session)
+    (best,) = await retrieve(session, limit=1)
+
+    events, _ = await run(session, [completed()], limit=1)
+
+    assert started_of(events).retrieved == (best,)
+
+
+async def test_started_is_empty_when_nothing_is_indexed(session: AsyncSession) -> None:
+    events, _ = await run(session, [TextDelta("I don't know."), completed()])
+
+    assert started_of(events) == AnswerStarted(retrieved=())
+
+
+async def test_started_comes_before_a_citation_the_model_sends_first(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+    best = (await retrieve(session))[0]
+
+    events, _ = await run(session, [cite(best), TextDelta("Yes."), completed()])
+
+    assert isinstance(events[0], AnswerStarted)
+    assert events[1] == AnswerCitation(source_of(best), "cited")
+
+
+async def test_started_is_yielded_even_when_the_llm_fails_at_once(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+    results = await retrieve(session)
+    llm = FakeLLMProvider([], error=LLMError("connection refused"))
+    received: list[AnswerEvent] = []
+
+    with pytest.raises(LLMError, match="connection refused"):
+        async for event in answer(
+            QUESTION, session=session, embedder=embedder(), llm=llm, owner_name=OWNER
+        ):
+            received.append(event)
+
+    assert received == [AnswerStarted(retrieved=tuple(results))]
 
 
 # The final event
@@ -366,7 +470,7 @@ async def test_every_citation_is_streamed_even_when_its_source_repeats(
 
     events, _ = await run(session, [cite(best, "a"), cite(best, "b"), completed()])
 
-    assert events[:-1] == [
+    assert between(events) == [
         AnswerCitation(source_of(best), "a"),
         AnswerCitation(source_of(best), "b"),
     ]
@@ -433,6 +537,7 @@ async def test_llm_error_mid_stream_propagates_after_the_events_before_it(
             received.append(event)
 
     assert received == [
+        AnswerStarted(retrieved=tuple(await retrieve(session))),
         AnswerText("She built"),
         AnswerCitation(source_of(best), "cited"),
         AnswerText(" a billing"),
@@ -481,18 +586,25 @@ async def test_with_nothing_indexed_the_request_has_no_documents(session: AsyncS
 async def test_with_nothing_indexed_the_answer_still_streams(session: AsyncSession) -> None:
     events, _ = await run(session, [TextDelta("I don't know."), completed()])
 
-    assert events[0] == AnswerText("I don't know.")
+    assert between(events) == [AnswerText("I don't know.")]
     assert done_of(events).sources == ()
 
 
 async def test_with_nothing_indexed_any_citation_is_dropped(session: AsyncSession) -> None:
     events, _ = await run(session, [CitationDelta("chunk:1", "x"), completed()])
 
-    assert len(events) == 1
-    assert isinstance(events[0], AnswerDone)
+    assert between(events) == []
+    assert isinstance(events[-1], AnswerDone)
 
 
 # The new types
+
+
+def test_started_is_immutable() -> None:
+    started = AnswerStarted(retrieved=())
+
+    with pytest.raises(AttributeError):
+        started.retrieved = ()  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def test_source_is_immutable() -> None:

@@ -1,0 +1,727 @@
+"""Telemetry: every answer stream is recorded as one committed `llm_requests` row."""
+
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.db import create_engine
+from app.modules.answering import (
+    AnswerCitation,
+    AnswerDone,
+    AnswerEvent,
+    AnswerStarted,
+    AnswerText,
+    Source,
+)
+from app.modules.llm import DEFAULT_MODEL, LLMError, Usage, cost_usd
+from app.modules.retrieval import SearchResult
+from app.modules.telemetry import LLMRequestRecord, RequestStatus, record_llm_request
+
+pytestmark = pytest.mark.integration
+
+MODEL = DEFAULT_MODEL
+
+USAGE = Usage(
+    input_tokens=1234,
+    output_tokens=567,
+    cache_read_input_tokens=890,
+    cache_write_5m_input_tokens=12,
+    cache_write_1h_input_tokens=34,
+)
+
+SKILLS = SearchResult(
+    chunk_id=11,
+    source="content",
+    document_path="cv.md",
+    heading_path=("Jane Doe", "Skills"),
+    content="Python, PostgreSQL, TypeScript.",
+    score=0.75,
+)
+EXPERIENCE = SearchResult(
+    chunk_id=12,
+    source="content",
+    document_path="cv.md",
+    heading_path=("Jane Doe", "Doświadczenie"),
+    content="Zbudowała usługę płatności w Łodzi.",
+    score=0.5,
+)
+RETRIEVED = (SKILLS, EXPERIENCE)
+
+
+def source_of(result: SearchResult) -> Source:
+    return Source(result.chunk_id, result.document_path, result.heading_path)
+
+
+def done(
+    *,
+    usage: Usage = USAGE,
+    stop_reason: str = "end_turn",
+    sources: tuple[Source, ...] = (),
+) -> AnswerDone:
+    return AnswerDone(
+        model=MODEL,
+        usage=usage,
+        cost_usd=cost_usd(MODEL, usage),
+        stop_reason=stop_reason,
+        sources=sources,
+    )
+
+
+class FakeClock:
+    """A clock the test moves by hand, so timings are exact."""
+
+    def __init__(self, now: float = 100.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@dataclass(frozen=True)
+class At:
+    """In a scripted stream: move the clock to `time` before yielding the next event."""
+
+    time: float
+
+
+@dataclass(frozen=True)
+class Raise:
+    """In a scripted stream: raise `error` here."""
+
+    error: Exception
+
+
+type Step = AnswerEvent | At | Raise
+
+
+async def scripted(steps: Sequence[Step], clock: FakeClock) -> AsyncIterator[AnswerEvent]:
+    """A hand-made answer stream: events, clock moves and errors in the given order."""
+    for step in steps:
+        match step:
+            case At():
+                clock.now = step.time
+            case Raise():
+                raise step.error
+            case _:
+                yield step
+
+
+@pytest.fixture
+async def sessionmaker(database_url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = create_engine(database_url)
+    yield async_sessionmaker(engine, expire_on_commit=False)
+    await engine.dispose()
+
+
+@pytest.fixture
+async def question(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[str]:
+    """A question unique to the test; the rows recorded for it are deleted afterwards."""
+    marker = f"Czy zbudowała usługę płatności? [{uuid.uuid4()}]"
+    try:
+        yield marker
+    finally:
+        async with sessionmaker() as session, session.begin():
+            await session.execute(
+                delete(LLMRequestRecord).where(LLMRequestRecord.question == marker)
+            )
+
+
+async def record(
+    steps: Sequence[Step],
+    *,
+    question: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    clock: FakeClock | None = None,
+    model: str = MODEL,
+) -> list[AnswerEvent]:
+    clock = clock or FakeClock()
+    return [
+        event
+        async for event in record_llm_request(
+            scripted(steps, clock),
+            question=question,
+            model=model,
+            sessionmaker=sessionmaker,
+            clock=clock,
+        )
+    ]
+
+
+async def rows_for(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> list[LLMRequestRecord]:
+    """Read back with a fresh session: only committed rows are visible."""
+    async with sessionmaker() as session:
+        rows = await session.scalars(
+            select(LLMRequestRecord)
+            .where(LLMRequestRecord.question == question)
+            .order_by(LLMRequestRecord.id)
+        )
+        return list(rows)
+
+
+async def row_for(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> LLMRequestRecord:
+    (row,) = await rows_for(question, sessionmaker)
+    return row
+
+
+FINISHED: list[Step] = [
+    AnswerStarted(retrieved=RETRIEVED),
+    AnswerText("She built "),
+    AnswerCitation(source_of(EXPERIENCE), "usługę płatności"),
+    AnswerText("a billing service."),
+    done(sources=(source_of(EXPERIENCE),)),
+]
+
+
+# Passing events through
+
+
+async def test_every_event_passes_through_unchanged_and_in_order(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    events = await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert events == FINISHED
+
+
+async def test_events_pass_through_as_the_same_objects(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    events = await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert all(got is sent for got, sent in zip(events, FINISHED, strict=True))
+
+
+async def test_an_empty_stream_passes_through_as_empty(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    events = await record([], question=question, sessionmaker=sessionmaker)
+
+    assert events == []
+
+
+# The row of a finished answer
+
+
+async def test_finished_answer_commits_exactly_one_row(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert len(await rows_for(question, sessionmaker)) == 1
+
+
+async def test_row_stores_question_and_model(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker, model=MODEL)
+
+    row = await row_for(question, sessionmaker)
+    assert row.question == question
+    assert row.model == MODEL
+
+
+async def test_row_stores_the_token_counts_from_done(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert row.input_tokens == 1234
+    assert row.output_tokens == 567
+    assert row.cache_read_input_tokens == 890
+    assert row.cache_write_5m_input_tokens == 12
+    assert row.cache_write_1h_input_tokens == 34
+
+
+async def test_row_stores_the_exact_cost_from_done_as_a_decimal(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert isinstance(row.cost_usd, Decimal)
+    assert row.cost_usd == cost_usd(MODEL, USAGE)
+
+
+async def test_row_stores_the_cost_from_done_even_if_it_differs_from_the_price_list(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    custom = AnswerDone(
+        model=MODEL, usage=USAGE, cost_usd=Decimal("0.0123456"), stop_reason="end_turn", sources=()
+    )
+
+    await record([custom], question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).cost_usd == Decimal("0.0123456")
+
+
+async def test_row_stores_the_stop_reason(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).stop_reason == "end_turn"
+
+
+async def test_row_stores_the_answer_as_all_text_joined(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).answer == "She built a billing service."
+
+
+async def test_answer_keeps_polish_characters(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [AnswerText("Tak, zbudowała "), AnswerText("usługę płatności."), done()]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).answer == "Tak, zbudowała usługę płatności."
+
+
+async def test_answer_is_empty_when_no_text_was_streamed(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record([done()], question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).answer == ""
+
+
+async def test_row_stores_the_sources_from_done(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [done(sources=(source_of(EXPERIENCE), source_of(SKILLS)))]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).sources == [
+        {"chunk_id": 12, "document_path": "cv.md", "heading_path": ["Jane Doe", "Doświadczenie"]},
+        {"chunk_id": 11, "document_path": "cv.md", "heading_path": ["Jane Doe", "Skills"]},
+    ]
+
+
+async def test_sources_are_empty_when_nothing_was_cited(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record([done(sources=())], question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).sources == []
+
+
+async def test_row_stores_the_retrieved_chunks_with_scores_in_order(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).retrieved == [
+        {
+            "chunk_id": 11,
+            "document_path": "cv.md",
+            "heading_path": ["Jane Doe", "Skills"],
+            "score": 0.75,
+        },
+        {
+            "chunk_id": 12,
+            "document_path": "cv.md",
+            "heading_path": ["Jane Doe", "Doświadczenie"],
+            "score": 0.5,
+        },
+    ]
+
+
+async def test_retrieved_is_empty_when_nothing_was_retrieved(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [AnswerStarted(retrieved=()), AnswerText("I don't know."), done()]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).retrieved == []
+
+
+async def test_finished_row_has_no_error(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).error is None
+
+
+async def test_row_gets_a_creation_time_from_the_database(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert isinstance((await row_for(question, sessionmaker)).created_at, datetime)
+
+
+# Status
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "status"),
+    [
+        ("end_turn", RequestStatus.OK),
+        ("refusal", RequestStatus.REFUSED),
+        ("max_tokens", RequestStatus.TRUNCATED),
+    ],
+)
+async def test_status_follows_the_stop_reason(
+    question: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    stop_reason: str,
+    status: RequestStatus,
+) -> None:
+    steps: list[Step] = [AnswerText("..."), done(stop_reason=stop_reason)]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == status
+    assert row.stop_reason == stop_reason
+
+
+def test_request_status_values_are_the_stored_strings() -> None:
+    assert [status.value for status in RequestStatus] == [
+        "ok",
+        "refused",
+        "truncated",
+        "error",
+        "cancelled",
+    ]
+
+
+# Timings
+
+
+async def test_duration_is_measured_from_the_start_of_iteration_to_the_end(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock(100.0)
+    steps: list[Step] = [
+        At(100.25),
+        AnswerStarted(retrieved=RETRIEVED),
+        At(100.5),
+        AnswerText("Yes."),
+        At(101.75),
+        done(),
+    ]
+
+    await record(steps, question=question, sessionmaker=sessionmaker, clock=clock)
+
+    assert (await row_for(question, sessionmaker)).duration_ms == 1750
+
+
+async def test_time_to_first_token_is_measured_to_the_first_text(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock(100.0)
+    steps: list[Step] = [
+        At(100.25),
+        AnswerStarted(retrieved=RETRIEVED),
+        At(100.375),
+        AnswerCitation(source_of(SKILLS), "Python"),
+        At(100.5),
+        AnswerText("Yes, "),
+        At(101.0),
+        AnswerText("she did."),
+        At(101.75),
+        done(),
+    ]
+
+    await record(steps, question=question, sessionmaker=sessionmaker, clock=clock)
+
+    assert (await row_for(question, sessionmaker)).time_to_first_token_ms == 500
+
+
+async def test_time_to_first_token_is_none_without_any_text(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock(100.0)
+    steps: list[Step] = [AnswerStarted(retrieved=()), At(100.5), done()]
+
+    await record(steps, question=question, sessionmaker=sessionmaker, clock=clock)
+
+    row = await row_for(question, sessionmaker)
+    assert row.time_to_first_token_ms is None
+    assert row.duration_ms == 500
+
+
+async def test_duration_is_zero_when_no_time_passes(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker, clock=FakeClock(5.0))
+
+    row = await row_for(question, sessionmaker)
+    assert row.duration_ms == 0
+    assert row.time_to_first_token_ms == 0
+
+
+# Errors in the wrapped stream
+
+
+ERROR_STEPS: list[Step] = [
+    AnswerStarted(retrieved=RETRIEVED),
+    AnswerText("She built "),
+    AnswerCitation(source_of(EXPERIENCE), "usługę"),
+    AnswerText("a billing"),
+    Raise(LLMError("upstream 529 at https://internal.example/v1 key=sk-secret")),
+]
+
+
+async def collect_until_error(
+    steps: Sequence[Step],
+    *,
+    question: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    clock: FakeClock | None = None,
+) -> list[AnswerEvent]:
+    clock = clock or FakeClock()
+    received: list[AnswerEvent] = []
+    with pytest.raises(LLMError):
+        async for event in record_llm_request(
+            scripted(steps, clock),
+            question=question,
+            model=MODEL,
+            sessionmaker=sessionmaker,
+            clock=clock,
+        ):
+            received.append(event)
+    return received
+
+
+async def test_events_before_an_error_pass_through(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    received = await collect_until_error(ERROR_STEPS, question=question, sessionmaker=sessionmaker)
+
+    assert received == ERROR_STEPS[:-1]
+
+
+async def test_the_same_exception_propagates(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    error = LLMError("connection dropped")
+    clock = FakeClock()
+
+    with pytest.raises(LLMError) as raised:
+        async for _ in record_llm_request(
+            scripted([AnswerText("Partial"), Raise(error)], clock),
+            question=question,
+            model=MODEL,
+            sessionmaker=sessionmaker,
+            clock=clock,
+        ):
+            pass
+
+    assert raised.value is error
+
+
+async def test_an_error_still_commits_exactly_one_row_with_status_error(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await collect_until_error(ERROR_STEPS, question=question, sessionmaker=sessionmaker)
+
+    (row,) = await rows_for(question, sessionmaker)
+    assert row.status == RequestStatus.ERROR
+
+
+async def test_error_row_stores_only_the_exception_class_name(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await collect_until_error(ERROR_STEPS, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).error == "LLMError"
+
+
+async def test_error_row_keeps_the_partial_answer(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await collect_until_error(ERROR_STEPS, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).answer == "She built a billing"
+
+
+async def test_error_row_has_zero_tokens_zero_cost_and_no_stop_reason(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await collect_until_error(ERROR_STEPS, question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert row.input_tokens == 0
+    assert row.output_tokens == 0
+    assert row.cache_read_input_tokens == 0
+    assert row.cache_write_5m_input_tokens == 0
+    assert row.cache_write_1h_input_tokens == 0
+    assert row.cost_usd == Decimal(0)
+    assert row.stop_reason is None
+    assert row.sources == []
+
+
+async def test_error_row_keeps_what_was_retrieved(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await collect_until_error(ERROR_STEPS, question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert [item["chunk_id"] for item in row.retrieved] == [11, 12]
+
+
+async def test_error_before_any_event_records_an_empty_row(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    received = await collect_until_error(
+        [Raise(LLMError("refused connection"))], question=question, sessionmaker=sessionmaker
+    )
+
+    row = await row_for(question, sessionmaker)
+    assert received == []
+    assert row.status == RequestStatus.ERROR
+    assert row.answer == ""
+    assert row.retrieved == []
+    assert row.time_to_first_token_ms is None
+
+
+async def test_error_row_records_timings_up_to_the_error(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock(100.0)
+    steps: list[Step] = [
+        AnswerStarted(retrieved=RETRIEVED),
+        At(100.25),
+        AnswerText("Partial"),
+        At(100.75),
+        Raise(LLMError("dropped")),
+    ]
+
+    await collect_until_error(steps, question=question, sessionmaker=sessionmaker, clock=clock)
+
+    row = await row_for(question, sessionmaker)
+    assert row.time_to_first_token_ms == 250
+    assert row.duration_ms == 750
+
+
+async def test_error_class_name_is_recorded_for_any_exception_type(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+
+    with pytest.raises(RuntimeError):
+        async for _ in record_llm_request(
+            scripted([Raise(RuntimeError("password=hunter2"))], clock),
+            question=question,
+            model=MODEL,
+            sessionmaker=sessionmaker,
+            clock=clock,
+        ):
+            pass
+
+    assert (await row_for(question, sessionmaker)).error == "RuntimeError"
+
+
+# The consumer stopping early
+
+
+async def test_consumer_closing_early_commits_a_cancelled_row(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+    stream = record_llm_request(
+        scripted(FINISHED, clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=sessionmaker,
+        clock=clock,
+    )
+
+    first = await anext(stream)
+    await stream.aclose()
+
+    (row,) = await rows_for(question, sessionmaker)
+    assert first == FINISHED[0]
+    assert row.status == RequestStatus.CANCELLED
+
+
+async def test_cancelled_row_keeps_the_partial_answer_and_retrieved(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+    stream = record_llm_request(
+        scripted(FINISHED, clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=sessionmaker,
+        clock=clock,
+    )
+
+    await anext(stream)  # AnswerStarted
+    await anext(stream)  # AnswerText("She built ")
+    await stream.aclose()
+
+    row = await row_for(question, sessionmaker)
+    assert row.answer == "She built "
+    assert [item["chunk_id"] for item in row.retrieved] == [11, 12]
+    assert row.stop_reason is None
+    assert row.cost_usd == Decimal(0)
+
+
+# One row per call, in its own transaction
+
+
+async def test_two_calls_record_two_rows(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert len(await rows_for(question, sessionmaker)) == 2
+
+
+async def test_nothing_is_recorded_before_iteration_starts(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+    stream = record_llm_request(
+        scripted(FINISHED, clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=sessionmaker,
+        clock=clock,
+    )
+
+    rows_before = await rows_for(question, sessionmaker)
+    _ = [event async for event in stream]
+
+    assert rows_before == []
+    assert len(await rows_for(question, sessionmaker)) == 1
+
+
+async def test_row_is_committed_although_the_caller_rolls_back_its_own_transaction(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession], session: AsyncSession
+) -> None:
+    await session.execute(text("SELECT 1"))  # the caller has an open, uncommitted transaction
+
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+    await session.rollback()
+
+    async with sessionmaker() as reader:
+        count = await reader.scalar(
+            select(func.count())
+            .select_from(LLMRequestRecord)
+            .where(LLMRequestRecord.question == question)
+        )
+    assert count == 1
