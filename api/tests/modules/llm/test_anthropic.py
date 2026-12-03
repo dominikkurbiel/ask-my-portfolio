@@ -1,6 +1,9 @@
-from collections.abc import AsyncIterator, Iterable
-from typing import cast
+from collections.abc import AsyncIterator, Callable, Iterable
+from types import TracebackType
+from typing import Self, cast
 
+import anthropic
+import httpx2
 import pytest
 from anthropic import AsyncAnthropic
 from anthropic.types import (
@@ -17,6 +20,7 @@ from app.modules.llm import (
     CitationDelta,
     Completed,
     IncompleteStreamError,
+    LLMError,
     LLMEvent,
     LLMProvider,
     LLMRequest,
@@ -502,19 +506,72 @@ async def test_empty_stream_raises_incomplete_stream_error() -> None:
 # AnthropicProvider
 
 
-class _StubMessages:
-    def __init__(self, events: list[RawMessageStreamEvent]) -> None:
-        self._events = events
-        self.calls: list[dict[str, object]] = []
+class _StubStream:
+    """Like the SDK's AsyncStream: async-iterable and an async context manager that closes it.
 
-    async def create(self, **kwargs: object) -> AsyncIterator[RawMessageStreamEvent]:
+    `error`, if given, is raised after the events, like a connection dropping mid-answer.
+    """
+
+    def __init__(
+        self, events: list[RawMessageStreamEvent], *, error: Exception | None = None
+    ) -> None:
+        self._events = events
+        self._error = error
+        self.closed = False
+
+    def __aiter__(self) -> AsyncIterator[RawMessageStreamEvent]:
+        return self._iterate()
+
+    async def _iterate(self) -> AsyncIterator[RawMessageStreamEvent]:
+        for event in self._events:
+            yield event
+        if self._error is not None:
+            raise self._error
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.closed = True
+
+
+class _StubMessages:
+    def __init__(
+        self,
+        events: list[RawMessageStreamEvent],
+        *,
+        create_error: Exception | None = None,
+        stream_error: Exception | None = None,
+    ) -> None:
+        self._events = events
+        self._create_error = create_error
+        self._stream_error = stream_error
+        self.calls: list[dict[str, object]] = []
+        self.streams: list[_StubStream] = []
+
+    async def create(self, **kwargs: object) -> _StubStream:
         self.calls.append(kwargs)
-        return _aiter(self._events)
+        if self._create_error is not None:
+            raise self._create_error
+        stream = _StubStream(self._events, error=self._stream_error)
+        self.streams.append(stream)
+        return stream
 
 
 class _StubClient:
-    def __init__(self, events: list[RawMessageStreamEvent]) -> None:
-        self.messages = _StubMessages(events)
+    def __init__(
+        self,
+        events: list[RawMessageStreamEvent],
+        *,
+        create_error: Exception | None = None,
+        stream_error: Exception | None = None,
+    ) -> None:
+        self.messages = _StubMessages(events, create_error=create_error, stream_error=stream_error)
 
 
 async def test_provider_calls_create_once_with_params_and_stream_true() -> None:
@@ -555,6 +612,127 @@ def test_provider_satisfies_the_llm_provider_protocol() -> None:
     provider: LLMProvider = AnthropicProvider(cast(AsyncAnthropic, _StubClient([])))
 
     assert callable(provider.stream)
+
+
+# AnthropicProvider: the SDK stream is always closed (no connection left open)
+
+
+async def test_provider_closes_the_sdk_stream_after_it_is_fully_consumed() -> None:
+    stub = _StubClient(_full_stream(_text("Hi")))
+    provider = AnthropicProvider(cast(AsyncAnthropic, stub))
+
+    [event async for event in provider.stream(_request())]
+
+    (sdk_stream,) = stub.messages.streams
+    assert sdk_stream.closed
+
+
+async def test_provider_closes_the_sdk_stream_when_the_consumer_closes_early() -> None:
+    stub = _StubClient(_full_stream(_text("Hi"), _text(" there")))
+    provider = AnthropicProvider(cast(AsyncAnthropic, stub))
+    events = provider.stream(_request())
+
+    await anext(events)
+    await events.aclose()
+
+    (sdk_stream,) = stub.messages.streams
+    assert sdk_stream.closed
+
+
+# AnthropicProvider: SDK failures become LLMError (the rest of the app never sees the SDK)
+
+_API_REQUEST = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+
+
+def _connection_error() -> Exception:
+    return anthropic.APIConnectionError(request=_API_REQUEST)
+
+
+def _timeout_error() -> Exception:
+    return anthropic.APITimeoutError(request=_API_REQUEST)
+
+
+def _rate_limit_error() -> Exception:
+    return anthropic.RateLimitError(
+        "rate limited", response=httpx2.Response(429, request=_API_REQUEST), body=None
+    )
+
+
+SDK_ERRORS = pytest.mark.parametrize(
+    "make_error",
+    [_connection_error, _timeout_error, _rate_limit_error],
+    ids=["APIConnectionError", "APITimeoutError", "RateLimitError"],
+)
+
+
+@SDK_ERRORS
+async def test_sdk_error_from_create_is_raised_as_llm_error_caused_by_it(
+    make_error: Callable[[], Exception],
+) -> None:
+    sdk_error = make_error()
+    provider = AnthropicProvider(cast(AsyncAnthropic, _StubClient([], create_error=sdk_error)))
+
+    with pytest.raises(LLMError) as raised:
+        [event async for event in provider.stream(_request())]
+
+    assert raised.value.__cause__ is sdk_error
+
+
+@SDK_ERRORS
+async def test_sdk_error_while_streaming_is_raised_as_llm_error_caused_by_it(
+    make_error: Callable[[], Exception],
+) -> None:
+    sdk_error = make_error()
+    events = [_message_start(), _text_block_start(), _text("Jane built")]
+    provider = AnthropicProvider(cast(AsyncAnthropic, _StubClient(events, stream_error=sdk_error)))
+    received: list[LLMEvent] = []
+
+    with pytest.raises(LLMError) as raised:
+        async for event in provider.stream(_request()):
+            received.append(event)
+
+    assert raised.value.__cause__ is sdk_error
+    assert received == [TextDelta(text="Jane built")]
+
+
+async def test_sdk_stream_is_closed_when_streaming_fails() -> None:
+    stub = _StubClient([_message_start()], stream_error=_connection_error())
+    provider = AnthropicProvider(cast(AsyncAnthropic, stub))
+
+    with pytest.raises(LLMError):
+        [event async for event in provider.stream(_request())]
+
+    (sdk_stream,) = stub.messages.streams
+    assert sdk_stream.closed
+
+
+async def test_non_sdk_error_from_create_is_not_wrapped() -> None:
+    error = ValueError("a bug, not an API failure")
+    provider = AnthropicProvider(cast(AsyncAnthropic, _StubClient([], create_error=error)))
+
+    with pytest.raises(ValueError) as raised:
+        [event async for event in provider.stream(_request())]
+
+    assert raised.value is error
+
+
+async def test_non_sdk_error_while_streaming_is_not_wrapped() -> None:
+    error = ValueError("a bug, not an API failure")
+    provider = AnthropicProvider(
+        cast(AsyncAnthropic, _StubClient([_message_start()], stream_error=error))
+    )
+
+    with pytest.raises(ValueError) as raised:
+        [event async for event in provider.stream(_request())]
+
+    assert raised.value is error
+
+
+async def test_incomplete_stream_is_still_an_incomplete_stream_error() -> None:
+    provider = AnthropicProvider(cast(AsyncAnthropic, _StubClient([_message_start()])))
+
+    with pytest.raises(IncompleteStreamError):
+        [event async for event in provider.stream(_request())]
 
 
 # Thinking and effort, per model (measured: Haiku spent ~850 of 1024 output tokens thinking

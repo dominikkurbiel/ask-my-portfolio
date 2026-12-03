@@ -1,5 +1,6 @@
 import dataclasses
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from typing import get_origin, get_type_hints
 
 import pytest
 
@@ -212,3 +213,23 @@ def test_incomplete_stream_error_is_an_llm_error() -> None:
 
 def test_llm_error_is_an_exception() -> None:
     assert issubclass(LLMError, Exception)
+
+
+# Streams are async generators: a consumer can close them, and closing reaches the provider
+
+
+def test_protocol_stream_returns_an_async_generator_of_events() -> None:
+    hints = get_type_hints(LLMProvider.stream)
+
+    assert get_origin(hints["return"]) is AsyncGenerator
+
+
+async def test_fake_stream_can_be_closed_early() -> None:
+    provider = FakeLLMProvider([TextDelta(text="a"), TextDelta(text="b")])
+    stream = provider.stream(_request())
+
+    await anext(stream)
+    await stream.aclose()
+
+    with pytest.raises(StopAsyncIteration):
+        await anext(stream)

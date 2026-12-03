@@ -1,11 +1,14 @@
 """Telemetry: every answer stream is recorded as one committed `llm_requests` row."""
 
 import asyncio
+import logging
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from types import TracebackType
+from typing import Self, cast
 
 import pytest
 from sqlalchemy import delete, func, select, text
@@ -406,13 +409,14 @@ async def test_status_follows_the_stop_reason(
 
 
 def test_request_status_values_are_the_stored_strings() -> None:
-    assert [status.value for status in RequestStatus] == [
+    assert {status.value for status in RequestStatus} == {
         "ok",
         "refused",
         "truncated",
         "error",
         "cancelled",
-    ]
+        "rejected",
+    }
 
 
 # Timings
@@ -922,3 +926,293 @@ async def test_task_cancellation_before_started_is_logged_at_zero_cost(
     row = await row_for(question, sessionmaker)
     assert row.status == RequestStatus.CANCELLED
     assert row.cost_usd == Decimal(0)
+
+
+# The error column: the class name, and the cause's class name when there is one
+
+
+async def test_error_with_a_cause_stores_the_class_name_and_the_cause_class_name(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    try:
+        raise LLMError("upstream failed") from TimeoutError("read timed out")
+    except LLMError as caught:
+        error = caught
+
+    await collect_until_error([Raise(error)], question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).error == "LLMError(TimeoutError)"
+
+
+async def test_error_with_only_an_implicit_context_stores_just_the_class_name(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    try:
+        try:
+            raise KeyError("missing")
+        except KeyError:
+            raise LLMError("while handling") from None
+    except LLMError as caught:
+        error = caught
+
+    await collect_until_error([Raise(error)], question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).error == "LLMError"
+
+
+# Rejections (e.g. a guardrail) are stored as "rejected", not as errors
+
+
+class Rejected(Exception):
+    """Stands in for a guardrail error: telemetry must not import guardrails."""
+
+
+class RejectedForAReason(Rejected):
+    pass
+
+
+async def record_rejected(
+    error: Exception,
+    *,
+    question: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    steps: Sequence[Step] = (),
+) -> Exception:
+    clock = FakeClock()
+    with pytest.raises(type(error)) as raised:
+        async for _ in record_llm_request(
+            scripted([*steps, Raise(error)], clock),
+            question=question,
+            model=MODEL,
+            sessionmaker=sessionmaker,
+            clock=clock,
+            rejected=(Rejected,),
+        ):
+            pass
+    return raised.value
+
+
+async def test_exception_of_a_rejected_type_is_stored_as_rejected_with_its_class_name(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record_rejected(Rejected(), question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.REJECTED
+    assert row.status == "rejected"
+    assert row.error == "Rejected"
+
+
+async def test_subclass_of_a_rejected_type_is_stored_as_rejected(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record_rejected(RejectedForAReason(), question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.REJECTED
+    assert row.error == "RejectedForAReason"
+
+
+async def test_rejection_still_propagates_as_the_same_exception(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    error = Rejected()
+
+    raised = await record_rejected(error, question=question, sessionmaker=sessionmaker)
+
+    assert raised is error
+
+
+async def test_rejection_before_started_is_logged_at_zero_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record_rejected(Rejected(), question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).cost_usd == Decimal(0)
+
+
+async def test_other_exceptions_are_still_errors_when_rejected_types_are_given(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record_rejected(LLMError("dropped"), question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.ERROR
+    assert row.error == "LLMError"
+
+
+async def test_without_rejected_types_every_exception_is_an_error(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await collect_until_error(
+        [Raise(LLMError("rejected?"))], question=question, sessionmaker=sessionmaker
+    )
+
+    assert (await row_for(question, sessionmaker)).status == RequestStatus.ERROR
+
+
+# Closing right after the answer finished is not a cancellation
+
+
+async def test_consumer_closing_right_after_done_records_the_finished_status_and_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+    stream = record_llm_request(
+        scripted(FINISHED, clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=sessionmaker,
+        clock=clock,
+    )
+
+    async for event in stream:
+        if isinstance(event, AnswerDone):
+            break
+    await stream.aclose()
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.OK
+    assert row.cost_usd == cost_usd(MODEL, USAGE)
+    assert row.error is None
+
+
+async def test_consumer_closing_right_after_a_truncated_done_records_truncated(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+    stream = record_llm_request(
+        scripted([started(), AnswerText("..."), done(stop_reason="max_tokens")], clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=sessionmaker,
+        clock=clock,
+    )
+
+    async for event in stream:
+        if isinstance(event, AnswerDone):
+            break
+    await stream.aclose()
+
+    assert (await row_for(question, sessionmaker)).status == RequestStatus.TRUNCATED
+
+
+# Closing the recorder closes the stream it wraps
+
+
+async def test_consumer_closing_early_closes_the_wrapped_stream_at_once(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    closed: list[bool] = []
+
+    async def upstream() -> AsyncGenerator[AnswerEvent]:
+        try:
+            yield started()
+            yield AnswerText("She built ")
+            yield done()
+        finally:
+            closed.append(True)
+
+    # Kept referenced here, so garbage collection can't be what closes it
+    wrapped = upstream()
+    stream = record_llm_request(wrapped, question=question, model=MODEL, sessionmaker=sessionmaker)
+
+    await anext(stream)
+    await stream.aclose()
+
+    assert closed == [True]
+
+
+# A failed save never hides the real outcome
+
+
+class FailingSession:
+    """A session whose database is down: every attempt to write fails."""
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        return None
+
+    def begin(self) -> "FailingSession":
+        raise RuntimeError("db down")
+
+    def add(self, instance: object) -> None:
+        pass
+
+    async def commit(self) -> None:
+        raise RuntimeError("db down")
+
+
+class FailingSessionmaker:
+    def __call__(self) -> FailingSession:
+        return FailingSession()
+
+    def begin(self) -> FailingSession:
+        raise RuntimeError("db down")
+
+
+def failing_sessionmaker() -> async_sessionmaker[AsyncSession]:
+    return cast(async_sessionmaker[AsyncSession], FailingSessionmaker())
+
+
+async def test_successful_stream_finishes_normally_when_saving_the_row_fails(
+    question: str,
+) -> None:
+    clock = FakeClock()
+
+    events = [
+        event
+        async for event in record_llm_request(
+            scripted(FINISHED, clock),
+            question=question,
+            model=MODEL,
+            sessionmaker=failing_sessionmaker(),
+            clock=clock,
+        )
+    ]
+
+    assert events == FINISHED
+
+
+async def test_original_error_propagates_when_saving_the_row_fails(question: str) -> None:
+    clock = FakeClock()
+    error = LLMError("connection dropped")
+
+    with pytest.raises(LLMError) as raised:
+        async for _ in record_llm_request(
+            scripted([started(), AnswerText("Partial"), Raise(error)], clock),
+            question=question,
+            model=MODEL,
+            sessionmaker=failing_sessionmaker(),
+            clock=clock,
+        ):
+            pass
+
+    assert raised.value is error
+
+
+async def test_failed_save_is_logged_at_error_level_without_the_question(
+    question: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = FakeClock()
+    caplog.set_level(logging.ERROR)
+
+    async for _ in record_llm_request(
+        scripted(FINISHED, clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=failing_sessionmaker(),
+        clock=clock,
+    ):
+        pass
+
+    errors = [entry for entry in caplog.records if entry.levelno >= logging.ERROR]
+    assert errors
+    assert all(question not in entry.getMessage() for entry in errors)

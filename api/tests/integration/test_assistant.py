@@ -1,14 +1,16 @@
 """`ask`: the one use case every interface goes through (guardrails, answer, telemetry)."""
 
+import asyncio
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+import app.modules.guardrails as guardrails
 from app.db import create_engine
 from app.modules.answering import (
     AnswerDone,
@@ -33,6 +35,8 @@ from app.modules.llm import (
     FakeLLMProvider,
     LLMError,
     LLMEvent,
+    LLMProvider,
+    LLMRequest,
     TextDelta,
     Usage,
     cost_usd,
@@ -139,7 +143,7 @@ def deps(
     sessionmaker: async_sessionmaker[AsyncSession],
     *,
     settings: RuntimeSettings | None = None,
-    llm: FakeLLMProvider | None = None,
+    llm: LLMProvider | None = None,
     embedder: SpyEmbedder | None = None,
     owner_rules: str = "",
     load_settings: Callable[[AsyncSession], Awaitable[RuntimeSettings]] | None = None,
@@ -421,7 +425,7 @@ async def test_disabled_assistant_yields_no_events(
     assert received == []
 
 
-async def test_disabled_assistant_still_records_one_error_row_at_zero_cost(
+async def test_disabled_assistant_still_records_one_rejected_row_at_zero_cost(
     marker: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
     with pytest.raises(AssistantDisabledError):
@@ -430,7 +434,7 @@ async def test_disabled_assistant_still_records_one_error_row_at_zero_cost(
         )
 
     (row,) = await rows_for(marker, sessionmaker)
-    assert row.status == RequestStatus.ERROR
+    assert row.status == RequestStatus.REJECTED
     assert row.error == "AssistantDisabledError"
     assert row.cost_usd == Decimal(0)
     assert row.question == question_with(marker)
@@ -478,14 +482,14 @@ async def test_too_long_question_never_calls_the_model_or_the_embedder(
     assert embedder.queries == []
 
 
-async def test_too_long_question_records_one_error_row_at_zero_cost(
+async def test_too_long_question_records_one_rejected_row_at_zero_cost(
     marker: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
     with pytest.raises(QuestionTooLongError):
         await collect(ask(too_long_question(marker), deps(sessionmaker)))
 
     (row,) = await rows_for(marker, sessionmaker)
-    assert row.status == RequestStatus.ERROR
+    assert row.status == RequestStatus.REJECTED
     assert row.error == "QuestionTooLongError"
     assert row.cost_usd == Decimal(0)
 
@@ -553,7 +557,7 @@ async def test_exhausted_budget_never_calls_the_model(
     assert llm.requests == []
 
 
-async def test_exhausted_budget_records_one_error_row_at_zero_cost(
+async def test_exhausted_budget_records_one_rejected_row_at_zero_cost(
     marker: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
     with pytest.raises(BudgetExceededError):
@@ -562,7 +566,7 @@ async def test_exhausted_budget_records_one_error_row_at_zero_cost(
         )
 
     (row,) = await rows_for(marker, sessionmaker)
-    assert row.status == RequestStatus.ERROR
+    assert row.status == RequestStatus.REJECTED
     assert row.error == "BudgetExceededError"
     assert row.cost_usd == Decimal(0)
     assert row.question == question_with(marker)
@@ -653,6 +657,193 @@ async def test_consumer_closing_early_records_one_cancelled_row(
     (row,) = await rows_for(marker, sessionmaker)
     assert isinstance(first, AnswerStarted)
     assert row.status == RequestStatus.CANCELLED
+
+
+# Empty questions are a guardrail too
+
+
+async def max_request_id(sessionmaker: async_sessionmaker[AsyncSession]) -> int:
+    async with sessionmaker() as session:
+        return await session.scalar(select(func.coalesce(func.max(LLMRequestRecord.id), 0))) or 0
+
+
+async def empty_question_rows_after(
+    last_id: int, sessionmaker: async_sessionmaker[AsyncSession]
+) -> list[LLMRequestRecord]:
+    async with sessionmaker() as session:
+        rows = await session.scalars(
+            select(LLMRequestRecord)
+            .where(LLMRequestRecord.id > last_id, LLMRequestRecord.question == "")
+            .order_by(LLMRequestRecord.id)
+        )
+        return list(rows)
+
+
+@pytest.fixture
+async def last_request_id(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[int]:
+    """The newest llm_requests id before the test: empty-question rows after it are deleted."""
+    last_id = await max_request_id(sessionmaker)
+    try:
+        yield last_id
+    finally:
+        async with sessionmaker() as session, session.begin():
+            await session.execute(
+                delete(LLMRequestRecord).where(
+                    LLMRequestRecord.id > last_id, LLMRequestRecord.question == ""
+                )
+            )
+
+
+async def test_blank_question_raises_empty_question_error(
+    last_request_id: int, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    with pytest.raises(guardrails.EmptyQuestionError):
+        await collect(ask("   ", deps(sessionmaker)))
+
+
+async def test_blank_question_never_calls_the_model_or_the_embedder(
+    last_request_id: int, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    llm = FakeLLMProvider(FINISHED)
+    embedder = SpyEmbedder()
+
+    with pytest.raises(guardrails.EmptyQuestionError):
+        await collect(ask("   ", deps(sessionmaker, llm=llm, embedder=embedder)))
+
+    assert llm.requests == []
+    assert embedder.queries == []
+
+
+async def test_blank_question_records_one_rejected_row_at_zero_cost(
+    last_request_id: int, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    with pytest.raises(guardrails.EmptyQuestionError):
+        await collect(ask(" \n\t ", deps(sessionmaker)))
+
+    (row,) = await empty_question_rows_after(last_request_id, sessionmaker)
+    assert row.status == RequestStatus.REJECTED
+    assert row.error == "EmptyQuestionError"
+    assert row.cost_usd == Decimal(0)
+
+
+# Closing the stream
+
+
+class ClosingSpyLLM:
+    """A model stream that records, in its `finally`, that it was closed.
+
+    It keeps a reference to every stream it returns, so garbage collection can never close
+    one: only an explicit close travelling down from the consumer sets the flag.
+    """
+
+    def __init__(self) -> None:
+        self.closed = False
+        self.streams: list[AsyncGenerator[LLMEvent]] = []
+
+    def stream(self, request: LLMRequest) -> AsyncGenerator[LLMEvent]:
+        stream = self._stream()
+        self.streams.append(stream)
+        return stream
+
+    async def _stream(self) -> AsyncGenerator[LLMEvent]:
+        try:
+            for event in FINISHED:
+                yield event
+        finally:
+            self.closed = True
+
+
+async def test_closing_the_stream_closes_the_model_stream_at_once(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    llm = ClosingSpyLLM()
+    stream = ask(question_with(marker), deps(sessionmaker, llm=llm))
+
+    await anext(stream)  # AnswerStarted
+    first_text = await anext(stream)  # the model stream is open now
+    await stream.aclose()
+    # Read before awaiting anything else: no chance for garbage collection to close it later
+    closed_at_once = llm.closed
+
+    (row,) = await rows_for(marker, sessionmaker)
+    assert isinstance(first_text, AnswerText)
+    assert closed_at_once
+    assert row.status == RequestStatus.CANCELLED
+
+
+async def test_closing_the_stream_right_after_done_records_an_ok_row_with_the_real_cost(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    stream = ask(question_with(marker), deps(sessionmaker))
+
+    async for event in stream:
+        if isinstance(event, AnswerDone):
+            break
+    await stream.aclose()
+
+    row = await row_for(marker, sessionmaker)
+    assert row.status == RequestStatus.OK
+    assert row.cost_usd == cost_usd(DEFAULT_MODEL, USAGE)
+
+
+# No database connection is held while the model streams
+
+
+class GatedLLM:
+    """A slow model: sends the first text, then waits for `gate` before finishing."""
+
+    def __init__(self, gate: asyncio.Event, expected_calls: int) -> None:
+        self.gate = gate
+        self.expected_calls = expected_calls
+        self.requests: list[LLMRequest] = []
+        self.all_reached = asyncio.Event()
+
+    async def stream(self, request: LLMRequest) -> AsyncGenerator[LLMEvent]:
+        self.requests.append(request)
+        if len(self.requests) == self.expected_calls:
+            self.all_reached.set()
+        yield FINISHED[0]
+        await self.gate.wait()
+        for event in FINISHED[1:]:
+            yield event
+
+
+async def test_concurrent_asks_do_not_hold_a_connection_while_the_model_streams(
+    marker: str, database_url: str
+) -> None:
+    # ONE connection in the pool: if ask() kept its session open during the model call, the
+    # second ask would wait for it and time out after 2 seconds
+    engine = create_async_engine(database_url, pool_size=1, max_overflow=0, pool_timeout=2)
+    small_pool = async_sessionmaker(engine, expire_on_commit=False)
+    gate = asyncio.Event()
+    llm = GatedLLM(gate, expected_calls=3)
+    dependencies = deps(small_pool, llm=llm)
+    tasks = [
+        asyncio.create_task(collect(ask(question_with(marker), dependencies))) for _ in range(3)
+    ]
+
+    reached = asyncio.create_task(llm.all_reached.wait())
+
+    try:
+        finished, _ = await asyncio.wait(
+            [reached, *tasks], timeout=10, return_when=asyncio.FIRST_COMPLETED
+        )
+        failures = [task.exception() for task in tasks if task in finished]
+        assert failures == [], f"an ask() failed before all reached the model: {failures!r}"
+        assert reached in finished, "not every ask() reached the model"
+        gate.set()
+        results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=10)
+
+        assert all(isinstance(events[-1], AnswerDone) for events in results)
+        assert len(await rows_for(marker, small_pool)) == 3
+    finally:
+        gate.set()
+        for task in [reached, *tasks]:
+            task.cancel()
+        await asyncio.gather(reached, *tasks, return_exceptions=True)
+        await engine.dispose()
 
 
 # The dependencies

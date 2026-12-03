@@ -160,6 +160,29 @@ def test_surrounding_whitespace_does_not_count_towards_the_limit() -> None:
     check_question(question, ENABLED)
 
 
+def test_empty_question_error_has_its_machine_readable_code() -> None:
+    assert guardrails.EmptyQuestionError.code == "empty_question"
+
+
+def test_empty_question_error_is_a_guardrail_error() -> None:
+    assert issubclass(guardrails.EmptyQuestionError, GuardrailError)
+
+
+@pytest.mark.parametrize("question", ["", "   ", "\n\t"], ids=["empty", "spaces", "newline-tab"])
+def test_empty_or_whitespace_only_question_is_rejected(question: str) -> None:
+    with pytest.raises(guardrails.EmptyQuestionError):
+        check_question(question, ENABLED)
+
+
+def test_disabled_is_checked_before_emptiness() -> None:
+    with pytest.raises(AssistantDisabledError):
+        check_question("   ", DISABLED)
+
+
+def test_single_character_question_is_not_empty() -> None:
+    check_question(" ż ", ENABLED)
+
+
 def test_inner_whitespace_counts_towards_the_limit() -> None:
     question = "a" + " " * (MAX_QUESTION_CHARS - 1) + "a"
 
