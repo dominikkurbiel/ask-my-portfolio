@@ -4,12 +4,14 @@ import asyncio
 import logging
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from types import TracebackType
 from typing import Self, cast
 
+import anyio
 import pytest
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -926,6 +928,36 @@ async def test_task_cancellation_before_started_is_logged_at_zero_cost(
     row = await row_for(question, sessionmaker)
     assert row.status == RequestStatus.CANCELLED
     assert row.cost_usd == Decimal(0)
+
+
+async def test_anyio_cancellation_mid_stream_still_commits_a_cancelled_row(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    # Starlette streams responses under anyio: when the visitor disconnects, the response's
+    # cancel scope is cancelled, and anyio re-delivers the cancellation at every await inside
+    # it. The row must still be committed before the scope exits, not left to a background
+    # task (a plain asyncio.shield only protects the inner task, the outer await is cancelled).
+    never = asyncio.Event()
+
+    async def slow_stream() -> AsyncIterator[AnswerEvent]:
+        yield started()
+        yield AnswerText("Partial")
+        await never.wait()
+        yield done()  # never reached: the model is still "writing" when the visitor leaves
+
+    with anyio.CancelScope() as scope:
+        recorded = record_llm_request(
+            slow_stream(), question=question, model=MODEL, sessionmaker=sessionmaker
+        )
+        async with aclosing(recorded) as events:
+            async for event in events:
+                if isinstance(event, AnswerText):
+                    scope.cancel()
+
+    assert scope.cancelled_caught
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.CANCELLED
+    assert row.answer == "Partial"
 
 
 # The error column: the class name, and the cause's class name when there is one
