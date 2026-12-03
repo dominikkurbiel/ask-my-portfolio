@@ -18,7 +18,7 @@ from app.modules.llm import (
     Usage,
     cost_usd,
 )
-from app.modules.retrieval import DEFAULT_LIMIT, search_chunks
+from app.modules.retrieval import DEFAULT_LIMIT, SearchResult, search_chunks
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,13 @@ class Source:
     chunk_id: int
     document_path: str
     heading_path: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AnswerStarted:
+    """Always the first event: the chunks sent to the model (for telemetry and debugging)."""
+
+    retrieved: tuple[SearchResult, ...]
 
 
 @dataclass(frozen=True)
@@ -52,7 +59,7 @@ class AnswerDone:
     sources: tuple[Source, ...]  # each cited source once, in order of first citation
 
 
-type AnswerEvent = AnswerText | AnswerCitation | AnswerDone
+type AnswerEvent = AnswerStarted | AnswerText | AnswerCitation | AnswerDone
 
 
 async def answer(
@@ -86,6 +93,8 @@ async def answer(
         for document, result in zip(request.documents, results, strict=True)
     }
     cited: dict[str, Source] = {}  # insertion-ordered: first citation first
+
+    yield AnswerStarted(retrieved=tuple(results))
 
     async for event in llm.stream(request):
         match event:
