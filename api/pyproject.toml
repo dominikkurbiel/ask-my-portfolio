@@ -5,6 +5,7 @@ description = "API of Ask my portfolio: RAG assistant answering questions about 
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
+    "anthropic>=2.16.0",
     "fastapi>=0.165.0",
     "fastembed>=0.9.1",
     "pgvector>=0.5.1",
