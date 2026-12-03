@@ -5,6 +5,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./chatRequest";
 export * from "./healthResponse";
+export * from "./hTTPValidationError";
 export * from "./readinessResponse";
 export * from "./readinessResponseStatus";
+export * from "./validationError";
+export * from "./validationErrorCtx";

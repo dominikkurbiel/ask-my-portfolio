@@ -1,15 +1,19 @@
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 from fastapi.routing import APIRoute
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
 from app.db import create_engine
-from app.modules import health, retrieval
+from app.modules import chat, health, retrieval
+from app.modules.answering import load_owner_rules
+from app.modules.assistant import AssistantDependencies
 from app.modules.embeddings import Embedder, create_embedder
+from app.modules.guardrails import RuntimeSettings, load_runtime_settings
+from app.modules.llm import LLMProvider, create_llm_provider
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -17,10 +21,18 @@ def _operation_id(route: APIRoute) -> str:
     return route.name
 
 
-def create_app(settings: Settings | None = None, embedder: Embedder | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    embedder: Embedder | None = None,
+    llm: LLMProvider | None = None,
+    load_settings: Callable[[AsyncSession], Awaitable[RuntimeSettings]] | None = None,
+) -> FastAPI:
     """Composition root: builds the app and wires the modules together.
 
-    Tests pass a fake embedder; by default the real model is used (loaded on first use).
+    Tests pass fakes (embedder, llm, runtime settings); by default the real ones are used.
+    Without an API key or an owner name the app still runs, but the chat answers
+    "assistant_unavailable".
     """
     settings = settings or get_settings()
     logging.basicConfig(level=settings.log_level)
@@ -32,6 +44,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
         app.state.engine = engine
         # expire_on_commit=False: objects stay readable after commit (async can't lazy-load)
         app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+        app.state.assistant = _assistant(app.state.sessionmaker)
         logger.info("API started (%s)", settings.environment)
         yield
         await engine.dispose()
@@ -49,10 +62,31 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
     app.state.settings = settings
     app.state.logger = logger
     app.state.embedder = embedder if embedder is not None else create_embedder(settings)
+    # Read once at startup, never per request
+    owner_rules = load_owner_rules(settings.content_dir)
+
+    def _assistant(
+        sessionmaker: async_sessionmaker[AsyncSession],
+    ) -> AssistantDependencies | None:
+        provider = llm
+        if provider is None and settings.anthropic_api_key is not None:
+            provider = create_llm_provider(settings)
+        if provider is None or not settings.owner_name:
+            logger.warning("The assistant is unavailable: set ANTHROPIC_API_KEY and OWNER_NAME")
+            return None
+        return AssistantDependencies(
+            sessionmaker=sessionmaker,
+            embedder=app.state.embedder,
+            llm=provider,
+            owner_name=settings.owner_name,
+            owner_rules=owner_rules,
+            load_settings=load_settings or load_runtime_settings,
+        )
 
     # Every endpoint lives under /api: the web app and the API share one origin
     api = APIRouter(prefix="/api")
     api.include_router(health.router)
+    api.include_router(chat.router)
     # Opt-in, so a forgotten or wrong ENVIRONMENT never exposes it in production
     if settings.environment in ("development", "test"):
         api.include_router(retrieval.debug_router)
