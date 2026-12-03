@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -28,6 +27,7 @@ from app.modules.answering import (
 from app.modules.llm import DEFAULT_MODEL, LLMError, Usage, cost_usd
 from app.modules.retrieval import SearchResult
 from app.modules.telemetry import LLMRequestRecord, RequestStatus, record_llm_request
+from tests.integration.tags import unique_tag
 
 pytestmark = pytest.mark.integration
 
@@ -125,11 +125,6 @@ async def scripted(steps: Sequence[Step], clock: FakeClock) -> AsyncIterator[Ans
                 raise step.error
             case _:
                 yield step
-
-
-def unique_tag() -> str:
-    """A random tag of letters only: digits in it could look like a phone number and be masked."""
-    return uuid.uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
 
 
 @pytest.fixture

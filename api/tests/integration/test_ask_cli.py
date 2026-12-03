@@ -1,6 +1,5 @@
 """The `poe ask` command's output, on a real database with a fake model (no API cost)."""
 
-import uuid
 from collections.abc import AsyncIterator
 from decimal import Decimal
 
@@ -23,6 +22,7 @@ from app.modules.llm import (
     Usage,
 )
 from app.modules.telemetry import LLMRequestRecord
+from tests.integration.tags import unique_tag
 
 pytestmark = pytest.mark.integration
 
@@ -39,7 +39,7 @@ async def sessionmaker(database_url: str) -> AsyncIterator[async_sessionmaker[As
 @pytest.fixture
 async def marker(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterator[str]:
     """Indexes a tiny CV under a unique source; removes it and the logged rows afterwards."""
-    marker = f"cli-test-{uuid.uuid4()}"
+    marker = f"cli-test-{unique_tag()}"
     async with sessionmaker() as session, session.begin():
         await index_documents(
             session,

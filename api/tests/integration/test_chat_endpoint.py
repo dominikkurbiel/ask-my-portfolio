@@ -36,6 +36,7 @@ from app.modules.llm import (
     Usage,
 )
 from app.modules.telemetry import LLMRequestRecord, RequestStatus
+from tests.integration.tags import unique_tag
 
 pytestmark = pytest.mark.integration
 
@@ -155,7 +156,7 @@ async def source(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterato
 @pytest.fixture
 async def marker(sessionmaker: async_sessionmaker[AsyncSession], source: str) -> AsyncIterator[str]:
     """A token unique to the test: put it in every question; its rows are deleted afterwards."""
-    token = f"[{uuid.uuid4()}]"
+    token = f"[{unique_tag()}]"
     try:
         yield token
     finally:
