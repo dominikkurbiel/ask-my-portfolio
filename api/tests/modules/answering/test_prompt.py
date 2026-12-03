@@ -328,3 +328,12 @@ def test_system_prompt_knows_it_is_the_ask_my_portfolio_project() -> None:
     prompt = build_system_prompt("Jane Doe")
 
     assert "Ask my portfolio" in prompt
+
+
+def test_system_prompt_says_visitors_contact_data_is_not_stored_or_passed_on() -> None:
+    # A visitor may leave a phone number or e-mail for the owner: the assistant must say it
+    # can't keep or forward it (it's masked in the logs) and point to direct contact instead
+    prompt = build_system_prompt("Jane Doe")
+
+    assert "can't store or pass on" in prompt
+    assert "contact Jane Doe directly" in prompt
