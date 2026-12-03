@@ -81,3 +81,15 @@ def test_sample_content_contains_cv_and_about_only() -> None:
     files = load_markdown_files(REPO_ROOT / "content.example")
 
     assert sorted(file.path for file in files) == ["about.md", "cv.md"]
+
+
+def test_files_starting_with_underscore_are_skipped_at_any_depth(tmp_path: Path) -> None:
+    write(tmp_path, "_assistant.md", "Rules for the assistant")
+    write(tmp_path, "notes/_notes.md", "Private notes")
+    write(tmp_path, "notes/deep/_draft.md", "Draft")
+    write(tmp_path, "cv.md", "# CV\n")
+    write(tmp_path, "notes/deep/content.md", "Real content")
+
+    files = load_markdown_files(tmp_path)
+
+    assert [file.path for file in files] == ["cv.md", "notes/deep/content.md"]
