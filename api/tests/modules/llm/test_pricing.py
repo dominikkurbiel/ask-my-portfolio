@@ -14,16 +14,17 @@ from app.modules.llm import (
 
 HAIKU = "claude-haiku-5-5"
 OPUS = "claude-opus-5-5"
+SONNET = "claude-sonnet-5-5"
 MILLION = 1_000_000
 
 
 # Registry
 
 
-def test_registry_contains_exactly_haiku_and_opus() -> None:
+def test_registry_contains_exactly_haiku_sonnet_and_opus() -> None:
     model_ids = set(MODELS)
 
-    assert model_ids == {HAIKU, OPUS}
+    assert model_ids == {HAIKU, SONNET, OPUS}
 
 
 def test_default_model_is_haiku() -> None:
@@ -34,14 +35,14 @@ def test_default_model_is_registered() -> None:
     assert DEFAULT_MODEL in MODELS
 
 
-@pytest.mark.parametrize("model_id", [HAIKU, OPUS])
+@pytest.mark.parametrize("model_id", [HAIKU, SONNET, OPUS])
 def test_model_info_id_matches_its_registry_key(model_id: str) -> None:
     info = MODELS[model_id]
 
     assert info.id == model_id
 
 
-@pytest.mark.parametrize("model_id", [HAIKU, OPUS])
+@pytest.mark.parametrize("model_id", [HAIKU, SONNET, OPUS])
 def test_get_model_returns_registered_model(model_id: str) -> None:
     info = get_model(model_id)
 
@@ -49,11 +50,16 @@ def test_get_model_returns_registered_model(model_id: str) -> None:
     assert info is MODELS[model_id]
 
 
-@pytest.mark.parametrize("model_id", [HAIKU, OPUS])
+@pytest.mark.parametrize("model_id", [HAIKU, SONNET, OPUS])
 def test_model_has_non_empty_label(model_id: str) -> None:
     info = get_model(model_id)
 
     assert info.label.strip() != ""
+
+
+@pytest.mark.parametrize("model_id", [HAIKU, SONNET, OPUS])
+def test_registered_models_are_called_through_the_anthropic_provider(model_id: str) -> None:
+    assert get_model(model_id).provider == "anthropic"
 
 
 def test_get_model_with_unknown_id_raises_value_error_naming_the_id() -> None:
@@ -111,6 +117,32 @@ def test_opus_prices() -> None:
     )
 
 
+def test_sonnet_prices() -> None:
+    info = get_model(SONNET)
+
+    assert info.prices == Prices(
+        input=Decimal("2.00"),
+        output=Decimal("10.00"),
+        cache_read=Decimal("0.10"),
+        cache_write_5m=Decimal("2.50"),
+        cache_write_1h=Decimal("4.00"),
+    )
+
+
+def test_sonnet_has_no_long_prompt_pricing() -> None:
+    info = get_model(SONNET)
+
+    assert info.long_prompt_prices is None
+    assert info.long_prompt_threshold is None
+
+
+def test_typical_answer_on_sonnet_costs_twenty_times_haiku() -> None:
+    usage = Usage(input_tokens=3000, output_tokens=300)
+
+    assert cost_usd(SONNET, usage) == Decimal("0.009")
+    assert cost_usd(HAIKU, usage) == Decimal("0.00045")
+
+
 def test_opus_has_no_long_prompt_pricing() -> None:
     info = get_model(OPUS)
 
@@ -118,7 +150,7 @@ def test_opus_has_no_long_prompt_pricing() -> None:
     assert info.long_prompt_threshold is None
 
 
-@pytest.mark.parametrize("model_id", [HAIKU, OPUS])
+@pytest.mark.parametrize("model_id", [HAIKU, SONNET, OPUS])
 def test_all_prices_are_decimals(model_id: str) -> None:
     prices = get_model(model_id).prices
 
@@ -308,7 +340,7 @@ def test_long_prompt_prices_every_token_type_at_long_rates() -> None:
     cost = cost_usd(HAIKU, usage)
 
     # 0.0500005 + 0.0025 + 0.00005 + 0.000625 + 0.001
-    assert cost == Decimal("0.0546755")
+    assert cost == Decimal("0.0541755")
 
 
 def test_cache_read_tokens_count_towards_threshold() -> None:
