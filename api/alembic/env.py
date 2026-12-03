@@ -10,10 +10,10 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from app.config import get_settings
 from app.db import Base
-from app.modules import ingestion, telemetry
+from app.modules import guardrails, ingestion, telemetry
 
 # Modules whose models must be imported (registered on Base) before autogenerate runs
-MODULES_WITH_MODELS = (ingestion, telemetry)
+MODULES_WITH_MODELS = (guardrails, ingestion, telemetry)
 
 config = context.config
 

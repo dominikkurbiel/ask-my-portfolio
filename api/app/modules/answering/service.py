@@ -1,6 +1,6 @@
 """The answer use case: question → retrieved chunks → model → cited, priced answer events."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import assert_never
@@ -14,6 +14,7 @@ from app.modules.llm import (
     CitationDelta,
     Completed,
     LLMProvider,
+    LLMRequest,
     TextDelta,
     Usage,
     cost_usd,
@@ -73,8 +74,13 @@ async def answer(
     model: str = DEFAULT_MODEL,
     limit: int = DEFAULT_LIMIT,
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    before_model_call: Callable[[LLMRequest], Awaitable[None]] | None = None,
 ) -> AsyncIterator[AnswerEvent]:
-    """Stream an answer to `question`, citing only the chunks that were retrieved for it."""
+    """Stream an answer to `question`, citing only the chunks that were retrieved for it.
+
+    `before_model_call` sees the exact request that is about to be sent and can stop it by
+    raising (e.g. the daily budget check): then nothing is yielded and the model isn't called.
+    """
     results = await search_chunks(session, embedder, question, limit=limit)
     request = build_request(
         question,
@@ -93,6 +99,9 @@ async def answer(
         for document, result in zip(request.documents, results, strict=True)
     }
     cited: dict[str, Source] = {}  # insertion-ordered: first citation first
+
+    if before_model_call is not None:
+        await before_model_call(request)
 
     yield AnswerStarted(retrieved=tuple(results))
 
