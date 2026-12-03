@@ -1,9 +1,9 @@
 """Text embeddings behind a small port, so the rest of the app never depends on a model."""
 
 from app.config import Settings
-from app.modules.embeddings.fake import FakeEmbedder
-from app.modules.embeddings.fastembed_embedder import FastEmbedEmbedder
 from app.modules.embeddings.port import Embedder, Vector
+from app.modules.embeddings.providers.fake import FakeEmbedder
+from app.modules.embeddings.providers.fastembed import FastEmbedEmbedder
 
 
 def create_embedder(settings: Settings) -> Embedder:

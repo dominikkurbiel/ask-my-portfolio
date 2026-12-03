@@ -40,6 +40,8 @@ package.json). Add a task there instead of documenting long commands.
 External services (LLM, embeddings, GitHub, ...) are hidden behind a small interface (`typing.Protocol`)
 in the module that needs them, with a real adapter and a fake for tests. Domain logic never imports
 `anthropic`, `fastembed` etc. directly, so unit tests run without network and without cost.
+Layout: the port in `modules/<name>/port.py`, its implementations (real ones and the fake) in
+`modules/<name>/providers/`, one file per provider.
 
 ## Code style
 
