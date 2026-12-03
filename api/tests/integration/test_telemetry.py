@@ -54,6 +54,15 @@ EXPERIENCE = SearchResult(
 )
 RETRIEVED = (SKILLS, EXPERIENCE)
 
+# The ceiling AnswerStarted announces before the model is called: 8 decimals fit Numeric(12, 8)
+MAX_COST = Decimal("0.00051234")
+
+
+def started(
+    retrieved: tuple[SearchResult, ...] = RETRIEVED, max_cost_usd: Decimal = MAX_COST
+) -> AnswerStarted:
+    return AnswerStarted(retrieved=retrieved, max_cost_usd=max_cost_usd)
+
 
 def source_of(result: SearchResult) -> Source:
     return Source(result.chunk_id, result.document_path, result.heading_path)
@@ -177,7 +186,7 @@ async def row_for(
 
 
 FINISHED: list[Step] = [
-    AnswerStarted(retrieved=RETRIEVED),
+    started(),
     AnswerText("She built "),
     AnswerCitation(source_of(EXPERIENCE), "usługę płatności"),
     AnswerText("a billing service."),
@@ -347,7 +356,7 @@ async def test_row_stores_the_retrieved_chunks_with_scores_in_order(
 async def test_retrieved_is_empty_when_nothing_was_retrieved(
     question: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
-    steps: list[Step] = [AnswerStarted(retrieved=()), AnswerText("I don't know."), done()]
+    steps: list[Step] = [started(retrieved=()), AnswerText("I don't know."), done()]
 
     await record(steps, question=question, sessionmaker=sessionmaker)
 
@@ -415,7 +424,7 @@ async def test_duration_is_measured_from_the_start_of_iteration_to_the_end(
     clock = FakeClock(100.0)
     steps: list[Step] = [
         At(100.25),
-        AnswerStarted(retrieved=RETRIEVED),
+        started(),
         At(100.5),
         AnswerText("Yes."),
         At(101.75),
@@ -433,7 +442,7 @@ async def test_time_to_first_token_is_measured_to_the_first_text(
     clock = FakeClock(100.0)
     steps: list[Step] = [
         At(100.25),
-        AnswerStarted(retrieved=RETRIEVED),
+        started(),
         At(100.375),
         AnswerCitation(source_of(SKILLS), "Python"),
         At(100.5),
@@ -453,7 +462,7 @@ async def test_time_to_first_token_is_none_without_any_text(
     question: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
     clock = FakeClock(100.0)
-    steps: list[Step] = [AnswerStarted(retrieved=()), At(100.5), done()]
+    steps: list[Step] = [started(retrieved=()), At(100.5), done()]
 
     await record(steps, question=question, sessionmaker=sessionmaker, clock=clock)
 
@@ -476,7 +485,7 @@ async def test_duration_is_zero_when_no_time_passes(
 
 
 ERROR_STEPS: list[Step] = [
-    AnswerStarted(retrieved=RETRIEVED),
+    started(),
     AnswerText("She built "),
     AnswerCitation(source_of(EXPERIENCE), "usługę"),
     AnswerText("a billing"),
@@ -557,7 +566,7 @@ async def test_error_row_keeps_the_partial_answer(
     assert (await row_for(question, sessionmaker)).answer == "She built a billing"
 
 
-async def test_error_row_has_zero_tokens_zero_cost_and_no_stop_reason(
+async def test_error_row_has_zero_tokens_and_no_stop_reason(
     question: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
     await collect_until_error(ERROR_STEPS, question=question, sessionmaker=sessionmaker)
@@ -568,9 +577,99 @@ async def test_error_row_has_zero_tokens_zero_cost_and_no_stop_reason(
     assert row.cache_read_input_tokens == 0
     assert row.cache_write_5m_input_tokens == 0
     assert row.cache_write_1h_input_tokens == 0
-    assert row.cost_usd == Decimal(0)
     assert row.stop_reason is None
     assert row.sources == []
+
+
+# Fail closed: a call that reached (or may have reached) the model is never logged at $0
+
+
+async def test_error_after_started_is_logged_at_the_max_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await collect_until_error(ERROR_STEPS, question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert row.cost_usd == MAX_COST
+    assert isinstance(row.cost_usd, Decimal)
+
+
+async def test_error_right_after_started_without_any_text_is_logged_at_the_max_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [started(), Raise(LLMError("connection refused"))]
+
+    await collect_until_error(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).cost_usd == MAX_COST
+
+
+async def test_error_after_started_with_nothing_retrieved_is_logged_at_the_max_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [started(retrieved=()), Raise(LLMError("dropped"))]
+
+    await collect_until_error(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).cost_usd == MAX_COST
+
+
+async def test_error_row_stores_the_max_cost_announced_by_started(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [started(max_cost_usd=Decimal("0.01234567")), Raise(LLMError("x"))]
+
+    await collect_until_error(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).cost_usd == Decimal("0.01234567")
+
+
+async def test_error_after_started_keeps_the_token_counts_at_zero(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [started(), AnswerText("Partial"), Raise(LLMError("dropped"))]
+
+    await collect_until_error(steps, question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert (row.input_tokens, row.output_tokens) == (0, 0)
+    assert row.cost_usd == MAX_COST
+
+
+async def test_error_before_started_is_logged_at_zero_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    # e.g. a guardrail rejected the question: the model was never called
+    await collect_until_error(
+        [Raise(LLMError("rejected"))], question=question, sessionmaker=sessionmaker
+    )
+
+    row = await row_for(question, sessionmaker)
+    assert row.cost_usd == Decimal(0)
+    assert row.status == RequestStatus.ERROR
+
+
+async def test_stream_ending_after_started_without_done_is_logged_at_the_max_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [started(), AnswerText("Partial")]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.ERROR
+    assert row.error == "AnswerNotFinished"
+    assert row.cost_usd == MAX_COST
+
+
+async def test_finished_answer_stores_the_cost_from_done_not_the_max_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [started(max_cost_usd=Decimal("0.5")), AnswerText("Yes."), done()]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).cost_usd == cost_usd(MODEL, USAGE)
 
 
 async def test_error_row_keeps_what_was_retrieved(
@@ -602,7 +701,7 @@ async def test_error_row_records_timings_up_to_the_error(
 ) -> None:
     clock = FakeClock(100.0)
     steps: list[Step] = [
-        AnswerStarted(retrieved=RETRIEVED),
+        started(),
         At(100.25),
         AnswerText("Partial"),
         At(100.75),
@@ -677,7 +776,46 @@ async def test_cancelled_row_keeps_the_partial_answer_and_retrieved(
     assert row.answer == "She built "
     assert [item["chunk_id"] for item in row.retrieved] == [11, 12]
     assert row.stop_reason is None
-    assert row.cost_usd == Decimal(0)
+
+
+async def test_consumer_closing_after_started_is_logged_at_the_max_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+    stream = record_llm_request(
+        scripted(FINISHED, clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=sessionmaker,
+        clock=clock,
+    )
+
+    await anext(stream)  # AnswerStarted
+    await anext(stream)  # AnswerText("She built ")
+    await stream.aclose()
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.CANCELLED
+    assert row.cost_usd == MAX_COST
+    assert (row.input_tokens, row.output_tokens) == (0, 0)
+
+
+async def test_consumer_closing_right_after_started_is_logged_at_the_max_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+    stream = record_llm_request(
+        scripted(FINISHED, clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=sessionmaker,
+        clock=clock,
+    )
+
+    await anext(stream)  # AnswerStarted only
+    await stream.aclose()
+
+    assert (await row_for(question, sessionmaker)).cost_usd == MAX_COST
 
 
 # One row per call, in its own transaction
@@ -748,3 +886,39 @@ async def test_task_cancellation_inside_the_stream_commits_a_cancelled_row(
 
     (row,) = await rows_for(question, sessionmaker)
     assert row.status == RequestStatus.CANCELLED
+
+
+async def test_task_cancellation_after_started_is_logged_at_the_max_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    async def cancelled_midway() -> AsyncIterator[AnswerEvent]:
+        yield started()
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        async for _ in record_llm_request(
+            cancelled_midway(), question=question, model=MODEL, sessionmaker=sessionmaker
+        ):
+            pass
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.CANCELLED
+    assert row.cost_usd == MAX_COST
+
+
+async def test_task_cancellation_before_started_is_logged_at_zero_cost(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    async def cancelled_at_once() -> AsyncIterator[AnswerEvent]:
+        raise asyncio.CancelledError
+        yield started()  # unreachable: makes this an async generator
+
+    with pytest.raises(asyncio.CancelledError):
+        async for _ in record_llm_request(
+            cancelled_at_once(), question=question, model=MODEL, sessionmaker=sessionmaker
+        ):
+            pass
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.CANCELLED
+    assert row.cost_usd == Decimal(0)

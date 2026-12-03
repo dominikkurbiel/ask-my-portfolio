@@ -30,6 +30,7 @@ from app.modules.llm import (
     TextDelta,
     Usage,
     cost_usd,
+    estimate_max_cost_usd,
 )
 from app.modules.retrieval import DEFAULT_LIMIT, EmptyQueryError, SearchResult, search_chunks
 
@@ -114,6 +115,12 @@ async def run(
         )
     )
     return events, llm
+
+
+def started_for(results: Sequence[SearchResult], llm: FakeLLMProvider) -> AnswerStarted:
+    """The AnswerStarted expected for the request the fake model received."""
+    (request,) = llm.requests
+    return AnswerStarted(retrieved=tuple(results), max_cost_usd=estimate_max_cost_usd(request))
 
 
 def started_of(events: Sequence[AnswerEvent]) -> AnswerStarted:
@@ -334,9 +341,9 @@ async def test_answer_starts_with_started_listing_the_retrieved_chunks(
     await index_sample(session)
     results = await retrieve(session)
 
-    events, _ = await run(session, [TextDelta("Yes."), completed()])
+    events, llm = await run(session, [TextDelta("Yes."), completed()])
 
-    assert events[0] == AnswerStarted(retrieved=tuple(results))
+    assert events[0] == started_for(results, llm)
 
 
 async def test_answer_yields_exactly_one_started_event(session: AsyncSession) -> None:
@@ -381,9 +388,9 @@ async def test_started_honours_the_retrieval_limit(session: AsyncSession) -> Non
 
 
 async def test_started_is_empty_when_nothing_is_indexed(session: AsyncSession) -> None:
-    events, _ = await run(session, [TextDelta("I don't know."), completed()])
+    events, llm = await run(session, [TextDelta("I don't know."), completed()])
 
-    assert started_of(events) == AnswerStarted(retrieved=())
+    assert started_of(events) == started_for((), llm)
 
 
 async def test_started_comes_before_a_citation_the_model_sends_first(
@@ -412,7 +419,58 @@ async def test_started_is_yielded_even_when_the_llm_fails_at_once(
         ):
             received.append(event)
 
-    assert received == [AnswerStarted(retrieved=tuple(results))]
+    assert received == [started_for(results, llm)]
+
+
+# The cost ceiling announced before the model is called (logged if the call fails)
+
+
+async def test_started_carries_the_max_cost_of_the_request_sent_to_the_model(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+
+    events, llm = await run(session, [TextDelta("Yes."), completed()])
+
+    assert started_of(events).max_cost_usd == estimate_max_cost_usd(llm.requests[0])
+
+
+async def test_started_max_cost_is_a_positive_decimal(session: AsyncSession) -> None:
+    await index_sample(session)
+
+    events, _ = await run(session, [completed()])
+
+    max_cost = started_of(events).max_cost_usd
+    assert isinstance(max_cost, Decimal)
+    assert max_cost > 0
+
+
+async def test_started_max_cost_uses_the_prices_of_the_chosen_model(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+
+    haiku, _ = await run(session, [completed()], model=DEFAULT_MODEL)
+    sonnet, llm = await run(session, [completed()], model="claude-sonnet-5-5")
+
+    assert started_of(sonnet).max_cost_usd == estimate_max_cost_usd(llm.requests[0])
+    assert started_of(sonnet).max_cost_usd > started_of(haiku).max_cost_usd
+
+
+async def test_started_max_cost_is_known_even_when_the_llm_fails_at_once(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+    llm = FakeLLMProvider([], error=LLMError("connection refused"))
+    received: list[AnswerEvent] = []
+
+    with pytest.raises(LLMError):
+        async for event in answer(
+            QUESTION, session=session, embedder=embedder(), llm=llm, owner_name=OWNER
+        ):
+            received.append(event)
+
+    assert started_of(received).max_cost_usd == estimate_max_cost_usd(llm.requests[0])
 
 
 # The final event
@@ -538,7 +596,7 @@ async def test_llm_error_mid_stream_propagates_after_the_events_before_it(
             received.append(event)
 
     assert received == [
-        AnswerStarted(retrieved=tuple(await retrieve(session))),
+        started_for(await retrieve(session), llm),
         AnswerText("She built"),
         AnswerCitation(source_of(best), "cited"),
         AnswerText(" a billing"),
@@ -744,14 +802,14 @@ async def test_without_before_model_call_the_answer_is_unchanged(session: AsyncS
         )
     )
 
-    assert events[0] == AnswerStarted(retrieved=tuple(results))
+    assert events[0] == started_for(results, llm)
     assert events[1] == AnswerText("Yes.")
     assert isinstance(events[-1], AnswerDone)
     assert llm.requests == [build_request(QUESTION, results, model=DEFAULT_MODEL, owner_name=OWNER)]
 
 
 def test_started_is_immutable() -> None:
-    started = AnswerStarted(retrieved=())
+    started = AnswerStarted(retrieved=(), max_cost_usd=Decimal("0.001"))
 
     with pytest.raises(AttributeError):
         started.retrieved = ()  # pyright: ignore[reportAttributeAccessIssue]

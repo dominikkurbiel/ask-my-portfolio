@@ -93,3 +93,13 @@ def test_files_starting_with_underscore_are_skipped_at_any_depth(tmp_path: Path)
     files = load_markdown_files(tmp_path)
 
     assert [file.path for file in files] == ["cv.md", "notes/deep/content.md"]
+
+
+def test_files_inside_folders_starting_with_underscore_are_skipped(tmp_path: Path) -> None:
+    write(tmp_path, "_private/notes.md", "Private notes")
+    write(tmp_path, "work/_drafts/idea.md", "Draft idea")
+    write(tmp_path, "cv.md", "# CV\n")
+
+    files = load_markdown_files(tmp_path)
+
+    assert [file.path for file in files] == ["cv.md"]

@@ -6,6 +6,8 @@ from math import ceil
 
 import pytest
 
+import app.modules.guardrails as guardrails
+import app.modules.llm as llm
 from app.modules.guardrails import (
     DEFAULT_RUNTIME_SETTINGS,
     MAX_QUESTION_CHARS,
@@ -15,6 +17,7 @@ from app.modules.guardrails import (
     GuardrailError,
     QuestionTooLongError,
     RuntimeSettings,
+    Setting,
     check_question,
     estimate_max_cost_usd,
 )
@@ -276,6 +279,13 @@ def test_estimate_is_at_least_the_cost_of_the_prompt_billed_as_plain_input(model
     assert estimate >= plain
 
 
+def test_estimate_lives_in_llm_and_guardrails_re_exports_the_same_function() -> None:
+    from_llm = getattr(llm, "estimate_max_cost_usd", None)
+
+    assert from_llm is not None, "app.modules.llm must export estimate_max_cost_usd"
+    assert from_llm is guardrails.estimate_max_cost_usd
+
+
 def test_estimate_rejects_an_unknown_model() -> None:
     with pytest.raises(ValueError, match="Unknown model"):
         estimate_max_cost_usd(request(model="gpt-unknown"))
@@ -306,3 +316,22 @@ def test_each_setting_declares_its_type(key: str, kind: type) -> None:
 
     assert setting.kind is kind
     assert isinstance(setting.default, kind)
+
+
+def test_enabled_setting_fails_closed_when_its_stored_value_is_invalid() -> None:
+    (enabled,) = [setting for setting in SETTINGS if setting.key == "enabled"]
+
+    assert enabled.on_invalid is False
+
+
+@pytest.mark.parametrize("key", ["model", "daily_budget_usd"])
+def test_other_settings_fall_back_to_their_default_when_invalid(key: str) -> None:
+    (setting,) = [setting for setting in SETTINGS if setting.key == key]
+
+    assert setting.on_invalid is None
+
+
+def test_a_setting_falls_back_to_its_default_unless_declared_otherwise() -> None:
+    setting = Setting(key="theme", kind=str, default="light", description="Colour theme")
+
+    assert setting.on_invalid is None

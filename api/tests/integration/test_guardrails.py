@@ -125,7 +125,6 @@ async def test_unknown_keys_are_ignored(session: AsyncSession) -> None:
         ("daily_budget_usd", "a lot"),
         ("daily_budget_usd", "-1"),  # a negative budget makes no sense
         ("daily_budget_usd", 1.5),  # a float, not an exact decimal string
-        ("enabled", "yes"),  # not a JSON boolean
     ],
 )
 async def test_invalid_stored_values_fall_back_to_their_defaults(
@@ -135,6 +134,85 @@ async def test_invalid_stored_values_fall_back_to_their_defaults(
     await session.flush()
 
     assert await load_runtime_settings(session) == DEFAULT_RUNTIME_SETTINGS
+
+
+# The kill switch fails closed: a broken "enabled" row turns the assistant off, never on
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "yes",  # not a JSON boolean
+        "false",  # a string, not the boolean false
+        "true",  # a string, not the boolean true
+        0,
+        1,
+        None,  # JSON null
+        [],
+        {},
+    ],
+)
+async def test_invalid_enabled_value_disables_the_assistant(
+    session: AsyncSession, value: object
+) -> None:
+    session.add(setting("enabled", value))
+    await session.flush()
+
+    loaded = await load_runtime_settings(session)
+
+    assert loaded.enabled is False
+
+
+async def test_invalid_enabled_value_leaves_the_other_settings_at_their_defaults(
+    session: AsyncSession,
+) -> None:
+    session.add(setting("enabled", "false"))
+    await session.flush()
+
+    loaded = await load_runtime_settings(session)
+
+    assert loaded == RuntimeSettings(
+        model=DEFAULT_RUNTIME_SETTINGS.model,
+        daily_budget_usd=DEFAULT_RUNTIME_SETTINGS.daily_budget_usd,
+        enabled=False,
+    )
+
+
+async def test_invalid_enabled_value_keeps_the_other_stored_values(
+    session: AsyncSession,
+) -> None:
+    session.add_all(
+        [
+            setting("model", "claude-sonnet-5-5"),
+            setting("daily_budget_usd", "2.35"),
+            setting("enabled", 0),
+        ]
+    )
+    await session.flush()
+
+    loaded = await load_runtime_settings(session)
+
+    assert loaded == RuntimeSettings(
+        model="claude-sonnet-5-5", daily_budget_usd=Decimal("2.35"), enabled=False
+    )
+
+
+async def test_other_invalid_settings_do_not_disable_the_assistant(
+    session: AsyncSession,
+) -> None:
+    session.add_all([setting("model", "gpt-unknown"), setting("daily_budget_usd", "a lot")])
+    await session.flush()
+
+    loaded = await load_runtime_settings(session)
+
+    assert loaded.enabled is True
+
+
+async def test_stored_true_keeps_the_assistant_enabled(session: AsyncSession) -> None:
+    session.add(setting("enabled", True))
+    await session.flush()
+
+    assert (await load_runtime_settings(session)).enabled is True
 
 
 # spent_today_usd
