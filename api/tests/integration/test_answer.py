@@ -26,6 +26,7 @@ from app.modules.llm import (
     FakeLLMProvider,
     LLMError,
     LLMEvent,
+    LLMRequest,
     TextDelta,
     Usage,
     cost_usd,
@@ -598,6 +599,155 @@ async def test_with_nothing_indexed_any_citation_is_dropped(session: AsyncSessio
 
 
 # The new types
+
+
+# A hook before the model call (guardrails: the daily budget)
+
+
+class Blocked(Exception):
+    """Stands in for a guardrail error (e.g. BudgetExceededError) raised by the hook."""
+
+
+async def test_before_model_call_is_awaited_once_with_the_request_sent_to_the_model(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+    llm = FakeLLMProvider([TextDelta("Yes."), completed()])
+    seen: list[LLMRequest] = []
+
+    async def before_model_call(request: LLMRequest) -> None:
+        seen.append(request)
+
+    await collect(
+        answer(
+            QUESTION,
+            session=session,
+            embedder=embedder(),
+            llm=llm,
+            owner_name=OWNER,
+            before_model_call=before_model_call,
+        )
+    )
+
+    assert len(seen) == 1
+    assert seen == llm.requests
+
+
+async def test_before_model_call_runs_before_the_model_is_called(session: AsyncSession) -> None:
+    await index_sample(session)
+    llm = FakeLLMProvider([TextDelta("Yes."), completed()])
+    requests_sent_before_hook: list[int] = []
+
+    async def before_model_call(request: LLMRequest) -> None:
+        requests_sent_before_hook.append(len(llm.requests))
+
+    await collect(
+        answer(
+            QUESTION,
+            session=session,
+            embedder=embedder(),
+            llm=llm,
+            owner_name=OWNER,
+            before_model_call=before_model_call,
+        )
+    )
+
+    assert requests_sent_before_hook == [0]
+    assert len(llm.requests) == 1
+
+
+async def test_before_model_call_runs_before_any_event_is_yielded(session: AsyncSession) -> None:
+    await index_sample(session)
+    llm = FakeLLMProvider([TextDelta("Yes."), completed()])
+    received: list[AnswerEvent] = []
+    events_before_hook: list[int] = []
+
+    async def before_model_call(request: LLMRequest) -> None:
+        events_before_hook.append(len(received))
+
+    async for event in answer(
+        QUESTION,
+        session=session,
+        embedder=embedder(),
+        llm=llm,
+        owner_name=OWNER,
+        before_model_call=before_model_call,
+    ):
+        received.append(event)
+
+    assert events_before_hook == [0]
+    assert isinstance(received[0], AnswerStarted)
+
+
+async def test_error_from_before_model_call_propagates_without_events_or_a_model_call(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+    llm = FakeLLMProvider([TextDelta("Yes."), completed()])
+    received: list[AnswerEvent] = []
+
+    async def before_model_call(request: LLMRequest) -> None:
+        raise Blocked
+
+    with pytest.raises(Blocked):
+        async for event in answer(
+            QUESTION,
+            session=session,
+            embedder=embedder(),
+            llm=llm,
+            owner_name=OWNER,
+            before_model_call=before_model_call,
+        ):
+            received.append(event)
+
+    assert received == []
+    assert llm.requests == []
+
+
+async def test_any_exception_from_before_model_call_propagates_unchanged(
+    session: AsyncSession,
+) -> None:
+    await index_sample(session)
+    llm = FakeLLMProvider()
+
+    async def before_model_call(request: LLMRequest) -> None:
+        raise RuntimeError("hook failed")
+
+    with pytest.raises(RuntimeError, match="hook failed"):
+        await collect(
+            answer(
+                QUESTION,
+                session=session,
+                embedder=embedder(),
+                llm=llm,
+                owner_name=OWNER,
+                before_model_call=before_model_call,
+            )
+        )
+
+    assert llm.requests == []
+
+
+async def test_without_before_model_call_the_answer_is_unchanged(session: AsyncSession) -> None:
+    await index_sample(session)
+    results = await retrieve(session)
+    llm = FakeLLMProvider([TextDelta("Yes."), completed()])
+
+    events = await collect(
+        answer(
+            QUESTION,
+            session=session,
+            embedder=embedder(),
+            llm=llm,
+            owner_name=OWNER,
+            before_model_call=None,
+        )
+    )
+
+    assert events[0] == AnswerStarted(retrieved=tuple(results))
+    assert events[1] == AnswerText("Yes.")
+    assert isinstance(events[-1], AnswerDone)
+    assert llm.requests == [build_request(QUESTION, results, model=DEFAULT_MODEL, owner_name=OWNER)]
 
 
 def test_started_is_immutable() -> None:

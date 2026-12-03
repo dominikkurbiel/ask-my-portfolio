@@ -1,0 +1,228 @@
+"""Guardrails backed by the database: runtime settings, today's spending and the daily budget."""
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.modules.guardrails import (
+    DEFAULT_RUNTIME_SETTINGS,
+    AppSettingsRecord,
+    BudgetExceededError,
+    RuntimeSettings,
+    check_budget,
+    estimate_max_cost_usd,
+    load_runtime_settings,
+    spent_today_usd,
+)
+from app.modules.llm import DEFAULT_MODEL, LLMRequest, SourceDocument
+from app.modules.telemetry import LLMRequestRecord, RequestStatus
+
+pytestmark = pytest.mark.integration
+
+# A day far from the real clock, so rows other tests commit with created_at = now() never count
+NOW = datetime(2031, 3, 10, 14, 30, tzinfo=UTC)
+MIDNIGHT = datetime(2031, 3, 10, 0, 0, 0, tzinfo=UTC)
+
+REQUEST = LLMRequest(
+    model=DEFAULT_MODEL,
+    system="You are the portfolio assistant of Jane Doe.",
+    documents=(SourceDocument("chunk:1", "cv.md > Doświadczenie", "Zbudowała usługę płatności."),),
+    question="Did she build a billing service?",
+    max_tokens=1024,
+)
+
+
+def settings(budget: str) -> RuntimeSettings:
+    return RuntimeSettings(model=DEFAULT_MODEL, daily_budget_usd=Decimal(budget), enabled=True)
+
+
+async def add_request(session: AsyncSession, *, created_at: datetime, cost: Decimal) -> None:
+    session.add(
+        LLMRequestRecord(
+            created_at=created_at,
+            question="Did she build a billing service?",
+            model=DEFAULT_MODEL,
+            status=RequestStatus.OK,
+            stop_reason="end_turn",
+            error=None,
+            input_tokens=100,
+            output_tokens=10,
+            cache_read_input_tokens=0,
+            cache_write_5m_input_tokens=0,
+            cache_write_1h_input_tokens=0,
+            cost_usd=cost,
+            time_to_first_token_ms=100,
+            duration_ms=500,
+            answer="Yes.",
+            retrieved=[],
+            sources=[],
+        )
+    )
+    await session.flush()
+
+
+# load_runtime_settings
+
+
+async def test_load_runtime_settings_returns_defaults_when_no_row_is_stored(
+    session: AsyncSession,
+) -> None:
+    loaded = await load_runtime_settings(session)
+
+    assert loaded == DEFAULT_RUNTIME_SETTINGS
+
+
+async def test_load_runtime_settings_returns_the_stored_row(session: AsyncSession) -> None:
+    session.add(
+        AppSettingsRecord(
+            id=1,
+            model="claude-sonnet-5-5",
+            daily_budget_usd=Decimal("2.35"),
+            enabled=False,
+            updated_at=NOW,
+        )
+    )
+    await session.flush()
+
+    loaded = await load_runtime_settings(session)
+
+    assert loaded == RuntimeSettings(
+        model="claude-sonnet-5-5", daily_budget_usd=Decimal("2.35"), enabled=False
+    )
+    assert isinstance(loaded.daily_budget_usd, Decimal)
+
+
+# spent_today_usd
+
+
+async def test_spent_today_is_zero_when_there_are_no_requests(session: AsyncSession) -> None:
+    spent = await spent_today_usd(session, now=NOW)
+
+    assert spent == Decimal(0)
+    assert isinstance(spent, Decimal)
+
+
+async def test_spent_today_sums_todays_costs_exactly(session: AsyncSession) -> None:
+    await add_request(session, created_at=NOW - timedelta(hours=1), cost=Decimal("0.00000001"))
+    await add_request(session, created_at=NOW - timedelta(hours=2), cost=Decimal("0.12345678"))
+    await add_request(session, created_at=NOW - timedelta(minutes=5), cost=Decimal("1.5"))
+
+    spent = await spent_today_usd(session, now=NOW)
+
+    assert spent == Decimal("1.62345679")
+    assert isinstance(spent, Decimal)
+
+
+async def test_spent_today_excludes_requests_from_one_second_before_midnight(
+    session: AsyncSession,
+) -> None:
+    await add_request(session, created_at=MIDNIGHT - timedelta(seconds=1), cost=Decimal("0.5"))
+    await add_request(session, created_at=NOW - timedelta(hours=1), cost=Decimal("0.25"))
+
+    spent = await spent_today_usd(session, now=NOW)
+
+    assert spent == Decimal("0.25")
+
+
+async def test_spent_today_includes_requests_at_exactly_midnight(session: AsyncSession) -> None:
+    await add_request(session, created_at=MIDNIGHT, cost=Decimal("0.5"))
+
+    spent = await spent_today_usd(session, now=NOW)
+
+    assert spent == Decimal("0.5")
+
+
+async def test_spent_today_ignores_earlier_days(session: AsyncSession) -> None:
+    await add_request(session, created_at=NOW - timedelta(days=1), cost=Decimal("0.75"))
+    await add_request(session, created_at=NOW - timedelta(days=30), cost=Decimal("3"))
+
+    spent = await spent_today_usd(session, now=NOW)
+
+    assert spent == Decimal(0)
+
+
+async def test_spent_today_counts_midnight_in_utc_not_in_another_time_zone(
+    session: AsyncSession,
+) -> None:
+    # 23:30 UTC the day before is already "today" in Warsaw, but not in UTC
+    await add_request(session, created_at=MIDNIGHT - timedelta(minutes=30), cost=Decimal("0.5"))
+
+    spent = await spent_today_usd(session, now=NOW)
+
+    assert spent == Decimal(0)
+
+
+async def test_spent_today_rejects_a_naive_datetime(session: AsyncSession) -> None:
+    naive = datetime(2031, 3, 10, 14, 30)  # deliberately without a time zone
+
+    with pytest.raises(ValueError):
+        await spent_today_usd(session, now=naive)
+
+
+# check_budget
+
+
+async def test_check_budget_passes_with_no_spending_and_a_sufficient_budget(
+    session: AsyncSession,
+) -> None:
+    await check_budget(session, REQUEST, settings("1.00"), now=NOW)
+
+
+async def test_check_budget_passes_when_spent_plus_estimate_equals_the_budget(
+    session: AsyncSession,
+) -> None:
+    spent = Decimal("0.40000000")
+    await add_request(session, created_at=NOW - timedelta(hours=1), cost=spent)
+    budget = spent + estimate_max_cost_usd(REQUEST)
+
+    await check_budget(
+        session,
+        REQUEST,
+        RuntimeSettings(model=DEFAULT_MODEL, daily_budget_usd=budget, enabled=True),
+        now=NOW,
+    )
+
+
+async def test_check_budget_blocks_when_spent_plus_estimate_is_just_above_the_budget(
+    session: AsyncSession,
+) -> None:
+    spent = Decimal("0.40000000")
+    await add_request(session, created_at=NOW - timedelta(hours=1), cost=spent)
+    budget = spent + estimate_max_cost_usd(REQUEST) - Decimal("0.00000001")
+
+    with pytest.raises(BudgetExceededError):
+        await check_budget(
+            session,
+            REQUEST,
+            RuntimeSettings(model=DEFAULT_MODEL, daily_budget_usd=budget, enabled=True),
+            now=NOW,
+        )
+
+
+async def test_check_budget_blocks_when_today_already_spent_the_budget(
+    session: AsyncSession,
+) -> None:
+    await add_request(session, created_at=NOW - timedelta(hours=1), cost=Decimal("1.00"))
+
+    with pytest.raises(BudgetExceededError):
+        await check_budget(session, REQUEST, settings("1.00"), now=NOW)
+
+
+async def test_check_budget_ignores_yesterdays_spending(session: AsyncSession) -> None:
+    await add_request(session, created_at=MIDNIGHT - timedelta(seconds=1), cost=Decimal("5.00"))
+
+    await check_budget(session, REQUEST, settings("1.00"), now=NOW)
+
+
+async def test_zero_budget_blocks_every_request(session: AsyncSession) -> None:
+    with pytest.raises(BudgetExceededError):
+        await check_budget(session, REQUEST, settings("0"), now=NOW)
+
+
+async def test_budget_exceeded_error_has_its_code(session: AsyncSession) -> None:
+    with pytest.raises(BudgetExceededError) as raised:
+        await check_budget(session, REQUEST, settings("0"), now=NOW)
+
+    assert raised.value.code == "budget_exceeded"
