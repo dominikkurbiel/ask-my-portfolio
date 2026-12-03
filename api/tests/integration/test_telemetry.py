@@ -1,5 +1,6 @@
 """Telemetry: every answer stream is recorded as one committed `llm_requests` row."""
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
@@ -725,3 +726,25 @@ async def test_row_is_committed_although_the_caller_rolls_back_its_own_transacti
             .where(LLMRequestRecord.question == question)
         )
     assert count == 1
+
+
+async def test_task_cancellation_inside_the_stream_commits_a_cancelled_row(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    # A visitor closing the tab cancels the server task: CancelledError arrives mid-stream,
+    # and the row must still be written rather than cancelled together with the task.
+    started = FINISHED[0]
+    assert isinstance(started, AnswerStarted)
+
+    async def cancelled_midway() -> AsyncIterator[AnswerEvent]:
+        yield started
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        async for _ in record_llm_request(
+            cancelled_midway(), question=question, model=MODEL, sessionmaker=sessionmaker
+        ):
+            pass
+
+    (row,) = await rows_for(question, sessionmaker)
+    assert row.status == RequestStatus.CANCELLED
