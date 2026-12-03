@@ -18,6 +18,7 @@ from app.modules.answering import (
     AnswerText,
 )
 from app.modules.llm import Usage
+from app.modules.privacy import mask_personal_data
 from app.modules.telemetry.models import LLMRequestRecord, RequestStatus
 
 logger = logging.getLogger(__name__)
@@ -147,7 +148,10 @@ def _record(
     # Token counts exist only for a finished answer
     usage = done.usage if done is not None else Usage(input_tokens=0, output_tokens=0)
     return LLMRequestRecord(
-        question=question,
+        # Masked here, the one place every row passes through: contact data a visitor typed
+        # (or the model repeated) never reaches the database. The joined answer is masked, so
+        # an e-mail split across two streamed chunks is still found.
+        question=mask_personal_data(question),
         model=model,
         status=status.value,
         stop_reason=done.stop_reason if done is not None else None,
@@ -160,7 +164,7 @@ def _record(
         cost_usd=_cost(done, max_cost_usd),
         time_to_first_token_ms=time_to_first_token_ms,
         duration_ms=duration_ms,
-        answer=answer,
+        answer=mask_personal_data(answer),
         retrieved=retrieved,
         sources=[
             {
