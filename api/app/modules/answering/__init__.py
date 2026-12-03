@@ -8,10 +8,24 @@ from app.modules.answering.prompt import (
     load_owner_rules,
     to_documents,
 )
+from app.modules.answering.service import (
+    AnswerCitation,
+    AnswerDone,
+    AnswerEvent,
+    AnswerText,
+    Source,
+    answer,
+)
 
 __all__ = [
     "DEFAULT_MAX_TOKENS",
     "OWNER_RULES_FILE",
+    "AnswerCitation",
+    "AnswerDone",
+    "AnswerEvent",
+    "AnswerText",
+    "Source",
+    "answer",
     "build_request",
     "build_system_prompt",
     "load_owner_rules",
