@@ -5,6 +5,7 @@ APIs report token counts, not money, so the cost of every call is computed from 
 Adding a model of another provider is a new entry here plus an adapter for its API.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -31,6 +32,11 @@ class ModelInfo:
     # (output included) is priced at long_prompt_prices
     long_prompt_prices: Prices | None = None
     long_prompt_threshold: int | None = None
+    # How the model should reason for a short answer from a few documents. Measured: with the
+    # default adaptive thinking, Haiku spent ~850 of 1024 output tokens thinking and the answer
+    # was cut off. Models that accept it turn thinking off; the others ask for low effort.
+    thinking: Mapping[str, str] | None = None  # sent as the `thinking` parameter
+    effort: str | None = None  # sent as output_config.effort
 
 
 def _prices(
@@ -53,6 +59,7 @@ HAIKU = ModelInfo(
     prices=_prices("0.10", "0.50", "0.01", "0.125", "0.20"),
     long_prompt_prices=_prices("0.50", "2.50", "0.05", "0.625", "1.00"),
     long_prompt_threshold=100_000,
+    thinking={"type": "disabled"},
 )
 
 # The middle option: about 20x Haiku's price per answer, for when evals show Haiku falls short
@@ -61,6 +68,7 @@ SONNET = ModelInfo(
     label="Claude Sonnet 5.5",
     provider="anthropic",
     prices=_prices("2.00", "10.00", "0.10", "2.50", "4.00"),
+    effort="low",  # Sonnet 5.5 rejects disabled thinking
 )
 
 # The strongest model: the judge for answer evals rather than the default for visitors
@@ -69,6 +77,7 @@ OPUS = ModelInfo(
     label="Claude Opus 5.5",
     provider="anthropic",
     prices=_prices("4.00", "20.00", "0.20", "5.00", "8.00"),
+    effort="low",  # Opus 5.5 always thinks; effort is its only control
 )
 
 MODELS: dict[str, ModelInfo] = {model.id: model for model in (HAIKU, SONNET, OPUS)}

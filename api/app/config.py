@@ -2,6 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +31,15 @@ class Settings(BaseSettings):
     # Markdown content to index (CV, about me). The real content/ folder is private and
     # git-ignored; tests and CI point this at the public content.example/ folder.
     content_dir: Path = REPO_ROOT / "content"
+
+    # The person the assistant talks about, e.g. "Jane Doe" (used in the system prompt)
+    owner_name: str | None = None
+
+    # Claude API. SecretStr: printing or logging the settings shows "**********", not the key
+    anthropic_api_key: SecretStr | None = None
+    # Fail fast instead of the SDK defaults (10-minute timeout, 2 retries): a visitor is waiting
+    anthropic_timeout_seconds: float = 30.0
+    anthropic_max_retries: int = 1
 
 
 @lru_cache

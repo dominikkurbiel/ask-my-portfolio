@@ -2,6 +2,7 @@
 
 from app.modules.llm.costs import Usage, cost_usd
 from app.modules.llm.estimate import estimate_max_cost_usd
+from app.modules.llm.factory import LLMConfigurationError, create_llm_provider
 from app.modules.llm.port import (
     CitationDelta,
     Completed,
@@ -23,6 +24,7 @@ __all__ = [
     "Completed",
     "FakeLLMProvider",
     "IncompleteStreamError",
+    "LLMConfigurationError",
     "LLMError",
     "LLMEvent",
     "LLMProvider",
@@ -33,6 +35,7 @@ __all__ = [
     "TextDelta",
     "Usage",
     "cost_usd",
+    "create_llm_provider",
     "estimate_max_cost_usd",
     "get_model",
 ]

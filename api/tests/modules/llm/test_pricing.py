@@ -459,3 +459,21 @@ def test_cost_with_unknown_model_raises_value_error() -> None:
 
     with pytest.raises(ValueError, match="claude-unknown"):
         cost_usd("claude-unknown", usage)
+
+
+# Request options per model
+
+
+def test_haiku_answers_without_thinking() -> None:
+    info = get_model(HAIKU)
+
+    assert info.thinking == {"type": "disabled"}
+    assert info.effort is None
+
+
+@pytest.mark.parametrize("model_id", [SONNET, OPUS])
+def test_thinking_models_answer_with_low_effort(model_id: str) -> None:
+    info = get_model(model_id)
+
+    assert info.thinking is None
+    assert info.effort == "low"

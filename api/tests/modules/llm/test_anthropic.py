@@ -38,9 +38,10 @@ def _request(
     documents: tuple[SourceDocument, ...] = (),
     question: str = "What did Jane build?",
     system: str = SYSTEM,
+    model: str = MODEL,
 ) -> LLMRequest:
     return LLMRequest(
-        model=MODEL,
+        model=model,
         system=system,
         documents=documents,
         question=question,
@@ -554,3 +555,22 @@ def test_provider_satisfies_the_llm_provider_protocol() -> None:
     provider: LLMProvider = AnthropicProvider(cast(AsyncAnthropic, _StubClient([])))
 
     assert callable(provider.stream)
+
+
+# Thinking and effort, per model (measured: Haiku spent ~850 of 1024 output tokens thinking
+# before a ~100-token answer and the answer was cut off)
+
+
+def test_haiku_requests_turn_thinking_off() -> None:
+    params = build_message_params(_request(model="claude-haiku-5-5"))
+
+    assert params.get("thinking") == {"type": "disabled"}
+    assert "output_config" not in params
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-5-5"])
+def test_models_that_cannot_turn_thinking_off_ask_for_low_effort(model: str) -> None:
+    params = build_message_params(_request(model=model))
+
+    assert params.get("output_config") == {"effort": "low"}
+    assert "thinking" not in params

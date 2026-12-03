@@ -50,6 +50,10 @@ cmd = "alembic upgrade head"
 help = "Index the content folder into the database (only changed files and chunks are embedded)"
 sequence = [{ ref = "migrate" }, { cmd = "python -m app.modules.ingestion.cli" }]
 
+[tool.poe.tasks.ask]
+help = "Ask the assistant a question with the real model (costs a fraction of a cent)"
+cmd = "python -m app.modules.assistant.cli"
+
 [tool.poe.tasks.eval-retrieval]
 help = "Compare embedding models on labelled questions (default: evals/private/retrieval.yaml)"
 cmd = "python -m scripts.compare_embedders"

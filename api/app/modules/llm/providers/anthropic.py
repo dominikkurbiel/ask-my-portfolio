@@ -4,18 +4,20 @@ Everything Anthropic-specific stays in this file; the rest of the app sees only 
 """
 
 from collections.abc import AsyncIterable, AsyncIterator
-from typing import TypedDict
+from typing import NotRequired, TypedDict, cast
 
 from anthropic import AsyncAnthropic
 from anthropic.types import (
     CitationsDelta,
     MessageParam,
+    OutputConfigParam,
     RawContentBlockDeltaEvent,
     RawMessageDeltaEvent,
     RawMessageStartEvent,
     RawMessageStreamEvent,
     SearchResultBlockParam,
     TextBlockParam,
+    ThinkingConfigParam,
 )
 from anthropic.types import (
     TextDelta as AnthropicTextDelta,
@@ -31,6 +33,7 @@ from app.modules.llm.port import (
     LLMRequest,
     TextDelta,
 )
+from app.modules.llm.registry import get_model
 
 
 class MessageParams(TypedDict):
@@ -38,6 +41,8 @@ class MessageParams(TypedDict):
     max_tokens: int
     system: list[TextBlockParam]
     messages: list[MessageParam]
+    thinking: NotRequired[ThinkingConfigParam]
+    output_config: NotRequired[OutputConfigParam]
 
 
 def build_message_params(request: LLMRequest) -> MessageParams:
@@ -58,7 +63,7 @@ def build_message_params(request: LLMRequest) -> MessageParams:
         for document in request.documents
     ]
     question: TextBlockParam = {"type": "text", "text": request.question}
-    return {
+    params: MessageParams = {
         "model": request.model,
         "max_tokens": request.max_tokens,
         # The rules are the same for every question: cached, later calls read them at 1/10th
@@ -67,6 +72,12 @@ def build_message_params(request: LLMRequest) -> MessageParams:
         ],
         "messages": [{"role": "user", "content": [*documents, question]}],
     }
+    model = get_model(request.model)
+    if model.thinking is not None:
+        params["thinking"] = cast(ThinkingConfigParam, dict(model.thinking))
+    if model.effort is not None:
+        params["output_config"] = cast(OutputConfigParam, {"effort": model.effort})
+    return params
 
 
 async def translate_events(
@@ -123,9 +134,9 @@ def _usage(start: AnthropicUsage | None, output_tokens: int) -> Usage:
 
 class AnthropicProvider:
     def __init__(self, client: AsyncAnthropic) -> None:
-        self._client = client
+        self.client = client
 
     async def stream(self, request: LLMRequest) -> AsyncIterator[LLMEvent]:
-        events = await self._client.messages.create(**build_message_params(request), stream=True)
+        events = await self.client.messages.create(**build_message_params(request), stream=True)
         async for event in translate_events(events):
             yield event
