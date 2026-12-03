@@ -127,6 +127,11 @@ async def scripted(steps: Sequence[Step], clock: FakeClock) -> AsyncIterator[Ans
                 yield step
 
 
+def unique_tag() -> str:
+    """A random tag of letters only: digits in it could look like a phone number and be masked."""
+    return uuid.uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
+
+
 @pytest.fixture
 async def sessionmaker(database_url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     engine = create_engine(database_url)
@@ -139,7 +144,7 @@ async def question(
     sessionmaker: async_sessionmaker[AsyncSession],
 ) -> AsyncIterator[str]:
     """A question unique to the test; the rows recorded for it are deleted afterwards."""
-    marker = f"Czy zbudowała usługę płatności? [{uuid.uuid4()}]"
+    marker = f"Czy zbudowała usługę płatności? [{unique_tag()}]"
     try:
         yield marker
     finally:
@@ -1248,3 +1253,188 @@ async def test_failed_save_is_logged_at_error_level_without_the_question(
     errors = [entry for entry in caplog.records if entry.levelno >= logging.ERROR]
     assert errors
     assert all(question not in entry.getMessage() for entry in errors)
+
+
+# Personal contact data is masked before it is stored (the visitor still sees the real text)
+
+
+@pytest.fixture
+async def marker(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[str]:
+    """A tag unique to the test, put inside questions that contain personal data.
+
+    The stored question is masked, so it can't be found by equality: rows are found (and
+    deleted afterwards) by this tag, which masking leaves alone.
+    """
+    tag = f"[{unique_tag()}]"
+    try:
+        yield tag
+    finally:
+        async with sessionmaker() as session, session.begin():
+            await session.execute(
+                delete(LLMRequestRecord).where(LLMRequestRecord.question.contains(tag))
+            )
+
+
+async def row_tagged(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> LLMRequestRecord:
+    async with sessionmaker() as session:
+        (row,) = await session.scalars(
+            select(LLMRequestRecord).where(LLMRequestRecord.question.contains(marker))
+        )
+        return row
+
+
+async def test_question_with_an_email_and_a_phone_is_stored_masked(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    question = f"Mój e-mail: jan.kowalski@example.pl, zadzwoń: +48 600 700 800. {marker}"
+
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    row = await row_tagged(marker, sessionmaker)
+    assert row.question == f"Mój e-mail: [email], zadzwoń: [phone]. {marker}"
+
+
+async def test_answer_with_an_email_is_stored_masked(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [
+        started(),
+        AnswerText("Write to "),
+        AnswerText("jane.doe@example.com"),
+        AnswerText(" for details."),
+        done(),
+    ]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).answer == "Write to [email] for details."
+
+
+async def test_answer_text_events_are_passed_through_unmasked(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [
+        started(),
+        AnswerText("Write to "),
+        AnswerText("jane.doe@example.com"),
+        AnswerText(" or call 600 700 800."),
+        done(),
+    ]
+
+    events = await record(steps, question=question, sessionmaker=sessionmaker)
+
+    assert events == steps
+    assert [event.text for event in events if isinstance(event, AnswerText)] == [
+        "Write to ",
+        "jane.doe@example.com",
+        " or call 600 700 800.",
+    ]
+
+
+async def test_email_split_across_two_text_deltas_is_masked_in_the_stored_answer(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [
+        started(),
+        AnswerText("Write to jane.doe@exa"),
+        AnswerText("mple.com, please."),
+        done(),
+    ]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).answer == "Write to [email], please."
+
+
+async def test_phone_split_across_text_deltas_is_masked_in_the_stored_answer(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    steps: list[Step] = [
+        started(),
+        AnswerText("Call +48 600"),
+        AnswerText(" 700 "),
+        AnswerText("800."),
+        done(),
+    ]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).answer == "Call [phone]."
+
+
+async def test_partial_answer_of_a_failed_request_is_stored_masked(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+    steps: list[Step] = [started(), AnswerText("Write to jane@example.com"), Raise(LLMError())]
+
+    with pytest.raises(LLMError):
+        async for _ in record_llm_request(
+            scripted(steps, clock),
+            question=question,
+            model=MODEL,
+            sessionmaker=sessionmaker,
+            clock=clock,
+        ):
+            pass
+
+    assert (await row_for(question, sessionmaker)).answer == "Write to [email]"
+
+
+async def test_rejected_request_stores_the_masked_question(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    question = f"Call me at 600-700-800 or jane@example.com {marker}"
+
+    await record_rejected(Rejected(), question=question, sessionmaker=sessionmaker)
+
+    row = await row_tagged(marker, sessionmaker)
+    assert row.status == RequestStatus.REJECTED
+    assert row.question == f"Call me at [phone] or [email] {marker}"
+
+
+async def test_cancelled_request_stores_the_masked_question(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    question = f"Call me at 600-700-800 or jane@example.com {marker}"
+    clock = FakeClock()
+    stream = record_llm_request(
+        scripted(FINISHED, clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=sessionmaker,
+        clock=clock,
+    )
+
+    await anext(stream)
+    await stream.aclose()
+
+    row = await row_tagged(marker, sessionmaker)
+    assert row.status == RequestStatus.CANCELLED
+    assert row.question == f"Call me at [phone] or [email] {marker}"
+
+
+async def test_cancelled_request_stores_the_masked_partial_answer(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    clock = FakeClock()
+    steps: list[Step] = [started(), AnswerText("Call +48 600 700 800 "), *FINISHED[1:]]
+    stream = record_llm_request(
+        scripted(steps, clock),
+        question=question,
+        model=MODEL,
+        sessionmaker=sessionmaker,
+        clock=clock,
+    )
+
+    await anext(stream)  # AnswerStarted
+    await anext(stream)  # AnswerText with the phone number
+    await stream.aclose()
+
+    row = await row_for(question, sessionmaker)
+    assert row.status == RequestStatus.CANCELLED
+    assert row.answer == "Call [phone] "
