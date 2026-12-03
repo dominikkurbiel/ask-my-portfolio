@@ -15,7 +15,9 @@ class SourceFile:
 def load_markdown_files(directory: Path) -> list[SourceFile]:
     """Every markdown file under directory, sorted by path.
 
-    README.md files are skipped: they describe the folder for people, they aren't content.
+    Skipped: README.md files (they describe the folder for people) and files whose name starts
+    with "_" (e.g. _assistant.md, the owner's rules for the assistant): neither is content to
+    search and quote.
     """
     if not directory.is_dir():
         raise FileNotFoundError(f"Content directory not found: {directory}")
@@ -23,6 +25,6 @@ def load_markdown_files(directory: Path) -> list[SourceFile]:
     files = [
         SourceFile(path=file.relative_to(directory).as_posix(), text=file.read_text("utf-8"))
         for file in directory.rglob("*.md")
-        if file.is_file() and file.name.lower() != "readme.md"
+        if file.is_file() and file.name.lower() != "readme.md" and not file.name.startswith("_")
     ]
     return sorted(files, key=lambda file: file.path)
