@@ -1,0 +1,131 @@
+"""Adapter for Anthropic's Messages API: builds the request and translates the stream.
+
+Everything Anthropic-specific stays in this file; the rest of the app sees only port types.
+"""
+
+from collections.abc import AsyncIterable, AsyncIterator
+from typing import TypedDict
+
+from anthropic import AsyncAnthropic
+from anthropic.types import (
+    CitationsDelta,
+    MessageParam,
+    RawContentBlockDeltaEvent,
+    RawMessageDeltaEvent,
+    RawMessageStartEvent,
+    RawMessageStreamEvent,
+    SearchResultBlockParam,
+    TextBlockParam,
+)
+from anthropic.types import (
+    TextDelta as AnthropicTextDelta,
+)
+from anthropic.types import Usage as AnthropicUsage
+
+from app.modules.llm.costs import Usage
+from app.modules.llm.port import (
+    CitationDelta,
+    Completed,
+    IncompleteStreamError,
+    LLMEvent,
+    LLMRequest,
+    TextDelta,
+)
+
+
+class MessageParams(TypedDict):
+    model: str
+    max_tokens: int
+    system: list[TextBlockParam]
+    messages: list[MessageParam]
+
+
+def build_message_params(request: LLMRequest) -> MessageParams:
+    """The Messages API arguments for a request (without `stream`, which the provider adds).
+
+    Rules, retrieved documents and the question travel in separate places: the rules in
+    `system`, the documents as search results the model can cite, the question last. Nothing
+    retrieved ever goes into `system`, so text inside a document can't pose as a rule.
+    """
+    documents: list[SearchResultBlockParam] = [
+        {
+            "type": "search_result",
+            "source": document.source,
+            "title": document.title,
+            "content": [{"type": "text", "text": document.text}],
+            "citations": {"enabled": True},
+        }
+        for document in request.documents
+    ]
+    question: TextBlockParam = {"type": "text", "text": request.question}
+    return {
+        "model": request.model,
+        "max_tokens": request.max_tokens,
+        # The rules are the same for every question: cached, later calls read them at 1/10th
+        "system": [
+            {"type": "text", "text": request.system, "cache_control": {"type": "ephemeral"}}
+        ],
+        "messages": [{"role": "user", "content": [*documents, question]}],
+    }
+
+
+async def translate_events(
+    events: AsyncIterable[RawMessageStreamEvent],
+) -> AsyncIterator[LLMEvent]:
+    """Turn the SDK's raw stream events into port events, ending with one Completed."""
+    start_usage: AnthropicUsage | None = None
+    output_tokens = 0
+    stop_reason: str | None = None
+
+    async for event in events:
+        if isinstance(event, RawMessageStartEvent):
+            # Input and cache tokens are known when the message starts
+            start_usage = event.message.usage
+        elif isinstance(event, RawContentBlockDeltaEvent):
+            delta = event.delta
+            if isinstance(delta, AnthropicTextDelta):
+                yield TextDelta(delta.text)
+            elif (
+                isinstance(delta, CitationsDelta)
+                and delta.citation.type == "search_result_location"
+            ):
+                yield CitationDelta(
+                    source=delta.citation.source, cited_text=delta.citation.cited_text
+                )
+        elif isinstance(event, RawMessageDeltaEvent):
+            # Output tokens are cumulative: the last message_delta has the total
+            output_tokens = event.usage.output_tokens
+            if event.delta.stop_reason is not None:
+                stop_reason = event.delta.stop_reason
+
+    if stop_reason is None:
+        raise IncompleteStreamError("The stream ended before the model finished its answer")
+    yield Completed(usage=_usage(start_usage, output_tokens), stop_reason=stop_reason)
+
+
+def _usage(start: AnthropicUsage | None, output_tokens: int) -> Usage:
+    if start is None:
+        return Usage(input_tokens=0, output_tokens=output_tokens)
+    if start.cache_creation is not None:
+        write_5m = start.cache_creation.ephemeral_5m_input_tokens
+        write_1h = start.cache_creation.ephemeral_1h_input_tokens
+    else:
+        # No breakdown by lifetime: the default cache lifetime is 5 minutes
+        write_5m, write_1h = start.cache_creation_input_tokens or 0, 0
+    return Usage(
+        input_tokens=start.input_tokens,
+        output_tokens=output_tokens,
+        cache_read_input_tokens=start.cache_read_input_tokens or 0,
+        cache_write_5m_input_tokens=write_5m,
+        cache_write_1h_input_tokens=write_1h,
+    )
+
+
+class AnthropicProvider:
+    def __init__(self, client: AsyncAnthropic) -> None:
+        self._client = client
+
+    async def stream(self, request: LLMRequest) -> AsyncIterator[LLMEvent]:
+        events = await self._client.messages.create(**build_message_params(request), stream=True)
+        async for event in translate_events(events):
+            yield event

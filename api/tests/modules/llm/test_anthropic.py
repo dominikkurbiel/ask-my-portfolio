@@ -24,7 +24,7 @@ from app.modules.llm import (
     TextDelta,
     Usage,
 )
-from app.modules.llm.anthropic_provider import (
+from app.modules.llm.providers.anthropic import (
     AnthropicProvider,
     build_message_params,
     translate_events,
