@@ -314,3 +314,17 @@ def test_build_request_keeps_document_text_out_of_system_prompt() -> None:
 
     for item in results:
         assert item.content not in request.system
+
+
+def test_system_prompt_asks_for_own_words_not_copied_sources() -> None:
+    # Measured: an answer in Polish pasted an English sentence from the cited CV section
+    prompt = build_system_prompt("Jane Doe").lower()
+
+    assert "own words" in prompt
+
+
+def test_system_prompt_knows_it_is_the_ask_my_portfolio_project() -> None:
+    # When an answer mentions the project, the assistant can say the visitor is using it now
+    prompt = build_system_prompt("Jane Doe")
+
+    assert "Ask my portfolio" in prompt
