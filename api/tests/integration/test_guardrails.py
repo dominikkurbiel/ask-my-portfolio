@@ -74,15 +74,18 @@ async def test_load_runtime_settings_returns_defaults_when_no_row_is_stored(
     assert loaded == DEFAULT_RUNTIME_SETTINGS
 
 
-async def test_load_runtime_settings_returns_the_stored_row(session: AsyncSession) -> None:
-    session.add(
-        AppSettingsRecord(
-            id=1,
-            model="claude-sonnet-5-5",
-            daily_budget_usd=Decimal("2.35"),
-            enabled=False,
-            updated_at=NOW,
-        )
+def setting(key: str, value: object) -> AppSettingsRecord:
+    return AppSettingsRecord(key=key, value=value, updated_at=NOW)
+
+
+async def test_load_runtime_settings_returns_the_stored_values(session: AsyncSession) -> None:
+    session.add_all(
+        [
+            setting("model", "claude-sonnet-5-5"),
+            # Money is stored as a string: a JSON number would be a float and lose exactness
+            setting("daily_budget_usd", "2.35"),
+            setting("enabled", False),
+        ]
     )
     await session.flush()
 
@@ -92,6 +95,46 @@ async def test_load_runtime_settings_returns_the_stored_row(session: AsyncSessio
         model="claude-sonnet-5-5", daily_budget_usd=Decimal("2.35"), enabled=False
     )
     assert isinstance(loaded.daily_budget_usd, Decimal)
+
+
+async def test_settings_that_are_not_stored_keep_their_defaults(session: AsyncSession) -> None:
+    session.add(setting("enabled", False))
+    await session.flush()
+
+    loaded = await load_runtime_settings(session)
+
+    assert loaded == RuntimeSettings(
+        model=DEFAULT_RUNTIME_SETTINGS.model,
+        daily_budget_usd=DEFAULT_RUNTIME_SETTINGS.daily_budget_usd,
+        enabled=False,
+    )
+
+
+async def test_unknown_keys_are_ignored(session: AsyncSession) -> None:
+    session.add(setting("theme", "dark"))
+    await session.flush()
+
+    assert await load_runtime_settings(session) == DEFAULT_RUNTIME_SETTINGS
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("model", "gpt-unknown"),  # not in the model registry
+        ("model", 42),
+        ("daily_budget_usd", "a lot"),
+        ("daily_budget_usd", "-1"),  # a negative budget makes no sense
+        ("daily_budget_usd", 1.5),  # a float, not an exact decimal string
+        ("enabled", "yes"),  # not a JSON boolean
+    ],
+)
+async def test_invalid_stored_values_fall_back_to_their_defaults(
+    session: AsyncSession, key: str, value: object
+) -> None:
+    session.add(setting(key, value))
+    await session.flush()
+
+    assert await load_runtime_settings(session) == DEFAULT_RUNTIME_SETTINGS
 
 
 # spent_today_usd

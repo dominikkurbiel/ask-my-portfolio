@@ -1,6 +1,6 @@
 """Guardrails without a database: error codes, defaults, question checks and the cost ceiling."""
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from decimal import Decimal
 from math import ceil
 
@@ -9,6 +9,7 @@ import pytest
 from app.modules.guardrails import (
     DEFAULT_RUNTIME_SETTINGS,
     MAX_QUESTION_CHARS,
+    SETTINGS,
     AssistantDisabledError,
     BudgetExceededError,
     GuardrailError,
@@ -278,3 +279,30 @@ def test_estimate_is_at_least_the_cost_of_the_prompt_billed_as_plain_input(model
 def test_estimate_rejects_an_unknown_model() -> None:
     with pytest.raises(ValueError, match="Unknown model"):
         estimate_max_cost_usd(request(model="gpt-unknown"))
+
+
+# The settings registry
+
+
+def test_every_runtime_setting_has_exactly_one_definition() -> None:
+    keys = [setting.key for setting in SETTINGS]
+
+    assert sorted(keys) == sorted(field.name for field in fields(RuntimeSettings))
+    assert len(keys) == len(set(keys))
+
+
+def test_the_defaults_come_from_the_registry() -> None:
+    assert (
+        RuntimeSettings(**{setting.key: setting.default for setting in SETTINGS})
+        == DEFAULT_RUNTIME_SETTINGS
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "kind"), [("model", str), ("daily_budget_usd", Decimal), ("enabled", bool)]
+)
+def test_each_setting_declares_its_type(key: str, kind: type) -> None:
+    (setting,) = [setting for setting in SETTINGS if setting.key == key]
+
+    assert setting.kind is kind
+    assert isinstance(setting.default, kind)
