@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator, AsyncIterable, Callable
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
+import anyio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.modules.answering import (
@@ -114,8 +115,11 @@ async def record_llm_request(
             else _ms(first_text_at - started_at),
         )
         try:
-            # shield: if the task is being cancelled, the save still runs to the end
-            await asyncio.shield(_save(sessionmaker, record))
+            # A shielded cancel scope: if the request is being cancelled (the visitor left),
+            # the save still runs to the end. Under anyio (Starlette) cancellation is
+            # re-delivered at every await, so asyncio.shield alone would not protect it.
+            with anyio.CancelScope(shield=True):
+                await _save(sessionmaker, record)
         except Exception:
             # Never let a failed save replace the real outcome (the model's error, or a
             # finished answer). Log what matters for the budget, never the question.
