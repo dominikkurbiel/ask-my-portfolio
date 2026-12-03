@@ -3,10 +3,11 @@
 Everything Anthropic-specific stays in this file; the rest of the app sees only port types.
 """
 
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterable
+from contextlib import aclosing
 from typing import NotRequired, TypedDict, cast
 
-from anthropic import AsyncAnthropic
+from anthropic import APIError, AsyncAnthropic
 from anthropic.types import (
     CitationsDelta,
     MessageParam,
@@ -29,6 +30,7 @@ from app.modules.llm.port import (
     CitationDelta,
     Completed,
     IncompleteStreamError,
+    LLMError,
     LLMEvent,
     LLMRequest,
     TextDelta,
@@ -82,7 +84,7 @@ def build_message_params(request: LLMRequest) -> MessageParams:
 
 async def translate_events(
     events: AsyncIterable[RawMessageStreamEvent],
-) -> AsyncIterator[LLMEvent]:
+) -> AsyncGenerator[LLMEvent]:
     """Turn the SDK's raw stream events into port events, ending with one Completed."""
     start_usage: AnthropicUsage | None = None
     output_tokens = 0
@@ -136,7 +138,17 @@ class AnthropicProvider:
     def __init__(self, client: AsyncAnthropic) -> None:
         self.client = client
 
-    async def stream(self, request: LLMRequest) -> AsyncIterator[LLMEvent]:
-        events = await self.client.messages.create(**build_message_params(request), stream=True)
-        async for event in translate_events(events):
-            yield event
+    async def stream(self, request: LLMRequest) -> AsyncGenerator[LLMEvent]:
+        try:
+            response = await self.client.messages.create(
+                **build_message_params(request), stream=True
+            )
+            # The SDK stream holds an open HTTP response: `async with` closes it when we stop,
+            # also when our consumer closes early, so Anthropic stops generating (and billing)
+            async with response as events, aclosing(translate_events(events)) as translated:
+                async for event in translated:
+                    yield event
+        except APIError as error:
+            # SDK errors (timeouts, rate limits, connection, 5xx) leave the adapter as the
+            # port's LLMError: callers never import anthropic. The SDK error stays as __cause__.
+            raise LLMError(type(error).__name__) from error

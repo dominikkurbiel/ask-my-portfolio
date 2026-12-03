@@ -56,7 +56,7 @@ def _summary(done: AnswerDone) -> str:
     lines.append(
         f"{done.model} · {usage.input_tokens} in"
         f" (+{usage.cache_read_input_tokens} cache read) · {usage.output_tokens} out"
-        f" · ${done.cost_usd} · stop: {done.stop_reason}"
+        f" · ${done.cost_usd:.6f} · stop: {done.stop_reason}"
     )
     return "\n".join(lines) + "\n"
 
@@ -68,23 +68,25 @@ def main() -> None:
 
     settings = get_settings()
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
-    if not settings.owner_name:
+    owner_name = settings.owner_name
+    if not owner_name:
         raise SystemExit("OWNER_NAME is not set: add it to the .env file")
     try:
         llm = create_llm_provider(settings)
     except LLMConfigurationError as error:
         raise SystemExit(str(error)) from error
-    # Read before the event loop starts: no blocking file I/O inside async code
+    # Built before the event loop starts: no blocking file I/O inside async code
     owner_rules = load_owner_rules(settings.content_dir)
+    embedder = create_embedder(settings)
 
     async def run_once() -> int:
         engine = create_engine(settings.database_url)
         try:
             deps = AssistantDependencies(
                 sessionmaker=async_sessionmaker(engine, expire_on_commit=False),
-                embedder=create_embedder(settings),
+                embedder=embedder,
                 llm=llm,
-                owner_name=settings.owner_name or "",
+                owner_name=owner_name,
                 owner_rules=owner_rules,
             )
             return await run(args.question, deps, _print)

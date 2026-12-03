@@ -23,6 +23,10 @@ class AssistantDisabledError(GuardrailError):
     code = "assistant_disabled"
 
 
+class EmptyQuestionError(GuardrailError):
+    code = "empty_question"
+
+
 class QuestionTooLongError(GuardrailError):
     code = "question_too_long"
 
@@ -35,6 +39,8 @@ def check_question(question: str, settings: RuntimeSettings) -> None:
     """Cheap checks that need no database: run them before retrieval."""
     if not settings.enabled:
         raise AssistantDisabledError
+    if not question.strip():
+        raise EmptyQuestionError
     if len(question.strip()) > MAX_QUESTION_CHARS:
         raise QuestionTooLongError
 

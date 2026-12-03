@@ -4,7 +4,7 @@ The rest of the app depends only on these types, never on a provider's SDK, so t
 fake and a provider can be swapped by writing another adapter.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -64,4 +64,5 @@ class IncompleteStreamError(LLMError):
 
 
 class LLMProvider(Protocol):
-    def stream(self, request: LLMRequest) -> AsyncIterator[LLMEvent]: ...
+    # An async generator, not just an iterator: callers can close it (aclose) to stop the call
+    def stream(self, request: LLMRequest) -> AsyncGenerator[LLMEvent]: ...

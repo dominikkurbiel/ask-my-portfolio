@@ -1,4 +1,4 @@
-"""The table owned by the telemetry module: one row per call to the model."""
+"""The table owned by the telemetry module: one row per question asked."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -18,10 +18,12 @@ class RequestStatus(StrEnum):
     TRUNCATED = "truncated"  # the answer hit max_tokens
     ERROR = "error"
     CANCELLED = "cancelled"  # the visitor left before the answer finished
+    REJECTED = "rejected"  # stopped on purpose before the model (a guardrail)
 
 
 class LLMRequestRecord(Base):
-    """An audit log entry: rows are only ever added, never edited."""
+    """One row per question asked (answered, failed or rejected by a guardrail): an audit log,
+    rows are only ever added, never edited."""
 
     __tablename__ = "llm_requests"
 

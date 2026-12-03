@@ -14,8 +14,11 @@ from app.modules.answering.service import (
     AnswerEvent,
     AnswerStarted,
     AnswerText,
+    PreparedAnswer,
     Source,
     answer,
+    prepare_answer,
+    stream_answer,
 )
 
 __all__ = [
@@ -26,10 +29,13 @@ __all__ = [
     "AnswerEvent",
     "AnswerStarted",
     "AnswerText",
+    "PreparedAnswer",
     "Source",
     "answer",
     "build_request",
     "build_system_prompt",
     "load_owner_rules",
+    "prepare_answer",
+    "stream_answer",
     "to_documents",
 ]

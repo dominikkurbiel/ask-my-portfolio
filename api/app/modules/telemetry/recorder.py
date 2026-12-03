@@ -1,6 +1,7 @@
 """Record every answer stream as one `llm_requests` row, whatever happens to the stream."""
 
 import asyncio
+import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterable, Callable
 from decimal import ROUND_CEILING, Decimal
@@ -18,6 +19,8 @@ from app.modules.answering import (
 from app.modules.llm import Usage
 from app.modules.telemetry.models import LLMRequestRecord, RequestStatus
 
+logger = logging.getLogger(__name__)
+
 _STATUS_BY_STOP_REASON = {
     "refusal": RequestStatus.REFUSED,
     "max_tokens": RequestStatus.TRUNCATED,
@@ -31,10 +34,13 @@ async def record_llm_request(
     model: str,
     sessionmaker: async_sessionmaker[AsyncSession],
     clock: Callable[[], float] = time.perf_counter,
+    rejected: tuple[type[BaseException], ...] = (),
 ) -> AsyncGenerator[AnswerEvent]:
     """Pass `events` through unchanged; when the stream ends, fails or is abandoned, save a row.
 
     A decorator around the answer stream: the answer logic knows nothing about logging.
+    `rejected`: exception types that mean "stopped on purpose" (the guardrails), stored as
+    status "rejected" rather than "error". Passed in, so telemetry doesn't import guardrails.
     """
     started_at = clock()
     first_text_at: float | None = None
@@ -75,13 +81,23 @@ async def record_llm_request(
             error = "AnswerNotFinished"
     except (GeneratorExit, asyncio.CancelledError):
         # The consumer stopped reading (closed the generator) or its task was cancelled,
-        # typically because the visitor closed the tab
-        status = RequestStatus.CANCELLED
+        # typically because the visitor closed the tab. If the answer had already finished,
+        # it was delivered: keep its real status.
+        status = (
+            _STATUS_BY_STOP_REASON.get(done.stop_reason, RequestStatus.OK)
+            if done is not None
+            else RequestStatus.CANCELLED
+        )
         raise
     except Exception as exc:
-        error = type(exc).__name__
+        status = RequestStatus.REJECTED if isinstance(exc, rejected) else RequestStatus.ERROR
+        error = _error_name(exc)
         raise
     finally:
+        # Close the stream we wrap now (and through it the model call), not whenever the
+        # garbage collector gets to it
+        if isinstance(events, AsyncGenerator):
+            await events.aclose()
         ended_at = clock()
         record = _record(
             question=question,
@@ -97,8 +113,18 @@ async def record_llm_request(
             if first_text_at is None
             else _ms(first_text_at - started_at),
         )
-        # shield: if the task is being cancelled, the save still runs to the end
-        await asyncio.shield(_save(sessionmaker, record))
+        try:
+            # shield: if the task is being cancelled, the save still runs to the end
+            await asyncio.shield(_save(sessionmaker, record))
+        except Exception:
+            # Never let a failed save replace the real outcome (the model's error, or a
+            # finished answer). Log what matters for the budget, never the question.
+            logger.exception(
+                "Could not record an LLM request (model=%s, status=%s, cost_usd=%s)",
+                model,
+                status.value,
+                record.cost_usd,
+            )
 
 
 def _record(
@@ -165,6 +191,14 @@ def _cost(done: AnswerDone | None, max_cost_usd: Decimal | None) -> Decimal:
 
 
 _EIGHT_DECIMALS = Decimal("0.00000001")
+
+
+def _error_name(exc: BaseException) -> str:
+    """The class name only (messages can contain internals), plus the cause's class name."""
+    name = type(exc).__name__
+    if exc.__cause__ is not None:
+        name += f"({type(exc.__cause__).__name__})"
+    return name
 
 
 def _ms(seconds: float) -> int:

@@ -1,6 +1,6 @@
 """A fake LLM provider for tests: replays scripted events, no network and no cost."""
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 
 from app.modules.llm.costs import Usage
 from app.modules.llm.port import Completed, LLMEvent, LLMRequest, TextDelta
@@ -19,7 +19,7 @@ class FakeLLMProvider:
         self._error = error
         self.requests: list[LLMRequest] = []
 
-    async def stream(self, request: LLMRequest) -> AsyncIterator[LLMEvent]:
+    async def stream(self, request: LLMRequest) -> AsyncGenerator[LLMEvent]:
         self.requests.append(request)
         for event in self._events:
             yield event
