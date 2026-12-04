@@ -2,6 +2,7 @@
 
 The runner depends only on these types. Adapters: Anthropic one request at a time, Anthropic
 through the Message Batches API (half the price, results within minutes to hours), and a fake.
+Verdicts already paid for are kept in a VerdictStore: in memory, or a JSONL file.
 """
 
 from collections.abc import Sequence
@@ -27,6 +28,7 @@ class Judged:
     model: str  # as the API reported it, not as requested
     usage: Usage
     batch: bool  # priced at the batch discount
+    cached: bool = False  # reused from an earlier call: no model was asked, nothing was paid
 
 
 @dataclass(frozen=True)
@@ -53,3 +55,11 @@ class Judge(Protocol):
     async def judge_all(self, requests: Sequence[JudgeRequest]) -> list[JudgeOutcome]:
         """One outcome per request, in the same order."""
         ...
+
+
+class VerdictStore(Protocol):
+    """Verdicts already paid for, by cache key (see caching.verdict_cache_key)."""
+
+    async def get(self, key: str) -> JudgeVerdict | None: ...
+
+    async def put(self, key: str, verdict: JudgeVerdict) -> None: ...
