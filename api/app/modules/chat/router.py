@@ -5,10 +5,11 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.http import require_json
 from app.modules.assistant import AssistantDependencies, ask
 from app.modules.chat.sse import MAX_BODY_QUESTION_CHARS, format_sse, to_sse
 
@@ -24,6 +25,7 @@ class ChatRequest(BaseModel):
     name="chat",
     summary="Ask the assistant (answer streamed as Server-Sent Events)",
     response_class=StreamingResponse,
+    dependencies=[Depends(require_json)],
     responses={200: {"content": {"text/event-stream": {}}}},
 )
 async def chat(body: ChatRequest, request: Request) -> StreamingResponse:

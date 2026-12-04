@@ -1,5 +1,6 @@
 """POST /api/feedback: rating an answer 👍/👎, on a real database."""
 
+import json
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
@@ -240,4 +241,22 @@ async def test_deleting_an_answer_deletes_its_rating(
             delete(LLMRequestRecord).where(LLMRequestRecord.public_id == request_id)
         )
 
+    assert await ratings_of(sessionmaker, request_id) == []
+
+
+@pytest.mark.parametrize("headers", [{}, {"content-type": "text/plain"}])
+async def test_a_body_not_sent_as_json_is_rejected(
+    database_url: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    answers: list[uuid.UUID],
+    headers: dict[str, str],
+) -> None:
+    request_id = await add_answer(sessionmaker, answers)
+
+    async with client_for(database_url) as client:
+        response = await client.post(
+            "/api/feedback", content=json.dumps(body(request_id, "up")).encode(), headers=headers
+        )
+
+    assert response.status_code == 415
     assert await ratings_of(sessionmaker, request_id) == []

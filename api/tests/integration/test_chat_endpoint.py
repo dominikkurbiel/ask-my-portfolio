@@ -321,6 +321,39 @@ async def test_the_request_id_is_random_not_the_row_number(
 # Invalid requests: rejected before any streaming
 
 
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"content-type": "text/plain"}, {"content-type": "application/x-www-form-urlencoded"}],
+)
+async def test_a_body_not_sent_as_json_is_rejected_before_the_model(
+    database_url: str,
+    marker: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    headers: dict[str, str],
+) -> None:
+    # Another website can send these without a CORS preflight (a "simple request")
+    llm = FakeLLMProvider(FINISHED)
+    body = json.dumps({"question": question_with(marker)}).encode()
+
+    async with client_for(settings(database_url), llm=llm) as client:
+        response = await client.post("/api/chat", content=body, headers=headers)
+
+    assert response.status_code == 415
+    assert llm.requests == []
+    assert await rows_for(marker, sessionmaker) == []
+
+
+async def test_json_with_a_charset_is_accepted(database_url: str, marker: str) -> None:
+    body = json.dumps({"question": question_with(marker)}).encode()
+
+    async with client_for(settings(database_url), llm=FakeLLMProvider(FINISHED)) as client:
+        response = await client.post(
+            "/api/chat", content=body, headers={"content-type": "application/json; charset=utf-8"}
+        )
+
+    assert response.status_code == 200
+
+
 async def test_a_question_over_the_body_limit_is_rejected_with_422(
     database_url: str, marker: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
