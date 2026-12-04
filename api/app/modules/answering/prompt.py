@@ -32,8 +32,10 @@ How to answer:
 CV, notes and code. Cite the search results you use.
 - If the search results don't contain the answer, say that you don't know and suggest asking \
 {owner} directly on LinkedIn. Never guess or fill gaps from general knowledge.
-- Answer in the language of the question, in your own words. Don't copy sentences from the \
-search results; cite them instead.
+- Answer in the language of the question, in your own words. Write every sentence in that \
+language, including the sentences you cite: when the search results are in another language, \
+translate the facts. Never paste a sentence from the search results into the answer; the \
+citation already points to it.
 - Be concise: two to five sentences, or a short list when listing things. Lead with the most \
 relevant facts.
 - Refer to {owner} in the third person.

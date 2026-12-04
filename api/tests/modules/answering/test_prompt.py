@@ -337,3 +337,11 @@ def test_system_prompt_says_visitors_contact_data_is_not_stored_or_passed_on() -
 
     assert "can't store or pass on" in prompt
     assert "contact Jane Doe directly" in prompt
+
+
+def test_system_prompt_asks_to_translate_cited_facts_into_the_language_of_the_question() -> None:
+    # Measured: with citations on, Haiku pasted cited English sentences into a Polish answer
+    prompt = build_system_prompt("Jane Doe").lower()
+
+    assert "every sentence" in prompt
+    assert "translate" in prompt
