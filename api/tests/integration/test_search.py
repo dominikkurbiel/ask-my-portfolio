@@ -12,6 +12,7 @@ from app.config import REPO_ROOT
 from app.modules import retrieval
 from app.modules.embeddings import FakeEmbedder, Vector
 from app.modules.ingestion import (
+    CONTENT_SOURCE,
     EMBEDDING_DIMENSIONS,
     ChunkRecord,
     DocumentRecord,
@@ -25,7 +26,8 @@ from app.modules.retrieval import DEFAULT_LIMIT, SearchResult, search_chunks
 
 pytestmark = pytest.mark.integration
 
-SOURCE = "test-content"
+# The owner's content: the only source whose chunks may be pinned
+SOURCE = CONTENT_SOURCE
 MODEL = "stub-model"
 QUERY = "what did she build?"
 
@@ -744,6 +746,42 @@ async def test_pinned_chunks_of_another_embedding_model_are_ignored(
     results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
 
     assert summary(results) == [("current", False)]
+
+
+async def test_pinned_chunks_of_another_source_are_ignored(session: AsyncSession) -> None:
+    # Text from a repository can be written by other people: a marker planted in a README
+    # must not put that text in front of the model on every question
+    (planted,) = await add_document(
+        session,
+        source="github:someone/repo",
+        path="README.md",
+        chunks=[("planted", at_similarity(0.1))],
+    )
+    await add_document(session, path="cv.md", chunks=[("current", at_similarity(0.3))])
+    await pin(session, planted)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert ("planted", True) not in summary(results)
+    assert all(not result.pinned for result in results)
+
+
+async def test_pinned_chunks_of_another_source_do_not_take_the_owners_slots(
+    session: AsyncSession,
+) -> None:
+    # "A.md" sorts before "cv.md": by path alone the planted pins would come first
+    planted = await add_document(
+        session,
+        source="github:someone/repo",
+        path="A.md",
+        chunks=[(f"planted {i}", at_similarity(0.1)) for i in range(3)],
+    )
+    (profile,) = await add_document(session, path="cv.md", chunks=[("profile", at_similarity(0.2))])
+    await pin(session, *planted, profile)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert [result.content for result in results if result.pinned] == ["profile"]
 
 
 async def test_pinned_chunks_of_another_model_do_not_use_up_the_pinned_maximum(

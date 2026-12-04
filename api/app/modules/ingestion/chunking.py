@@ -6,6 +6,9 @@ information about which job and which document it belongs to.
 
 A `<!-- pin -->` comment in a section marks its chunks as pinned: always sent to the model,
 whatever the search finds (e.g. the CV's short summary, which broad questions tend to miss).
+A pin covers its own section only, up to the next heading at any level: subsections need a
+marker of their own. Retrieval honours pins in the owner's content only, never in text from
+other sources.
 """
 
 import re

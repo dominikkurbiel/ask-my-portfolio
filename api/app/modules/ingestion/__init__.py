@@ -3,9 +3,10 @@
 from app.modules.ingestion.chunking import Chunk, chunk_markdown, chunking_fingerprint
 from app.modules.ingestion.indexing import IndexReport, index_documents
 from app.modules.ingestion.models import EMBEDDING_DIMENSIONS, ChunkRecord, DocumentRecord
-from app.modules.ingestion.sources import SourceFile, load_markdown_files
+from app.modules.ingestion.sources import CONTENT_SOURCE, SourceFile, load_markdown_files
 
 __all__ = [
+    "CONTENT_SOURCE",
     "EMBEDDING_DIMENSIONS",
     "Chunk",
     "ChunkRecord",

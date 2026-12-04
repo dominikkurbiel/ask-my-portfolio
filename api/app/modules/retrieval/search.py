@@ -8,7 +8,7 @@ from sqlalchemy import Row, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.embeddings import Embedder
-from app.modules.ingestion import ChunkRecord, DocumentRecord
+from app.modules.ingestion import CONTENT_SOURCE, ChunkRecord, DocumentRecord
 
 # Measured with the retrieval eval: the top 5 covers every answerable question of the set,
 # while the top 3 misses two of eight. Claude filters out the irrelevant extra chunks.
@@ -80,7 +80,13 @@ async def search_chunks(
                 distance,
             )
             .join(DocumentRecord, ChunkRecord.document_id == DocumentRecord.id)
-            .where(ChunkRecord.pinned, ChunkRecord.embedding_model == embedder.model_name)
+            .where(
+                ChunkRecord.pinned,
+                ChunkRecord.embedding_model == embedder.model_name,
+                # Only the owner's own content: a planted marker in a repository's README
+                # must not put that text in front of the model on every question
+                DocumentRecord.source == CONTENT_SOURCE,
+            )
             .order_by(DocumentRecord.path, ChunkRecord.position)
             .limit(MAX_PINNED_CHUNKS)
         )
