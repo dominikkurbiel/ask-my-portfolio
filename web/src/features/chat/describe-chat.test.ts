@@ -6,12 +6,15 @@ import {
   type AnswerStatus,
   type AssistantMessage,
   type ChatState,
+  type Citation,
 } from "./chat-reducer";
 import {
   MAX_QUESTION_CHARS,
   canAsk,
   describeAnswer,
+  groupCitations,
   sourceLabel,
+  type SourceQuotes,
   uniqueSources,
 } from "./describe-chat";
 
@@ -169,24 +172,67 @@ describe("describeAnswer", () => {
 });
 
 describe("sourceLabel", () => {
-  it("joins the document path and headings with a chevron", () => {
-    const source: ChatSource = { documentPath: "cv.md", headingPath: ["Experience", "Acme"] };
+  const CV_TITLE = "Jane Doe — Senior Software Engineer";
 
-    expect(sourceLabel(source)).toBe("cv.md › Experience › Acme");
+  it("names cv.md as CV", () => {
+    expect(sourceLabel({ documentPath: "cv.md", headingPath: [] })).toBe("CV");
   });
 
-  it("is just the document path when there are no headings", () => {
-    expect(sourceLabel({ documentPath: "cv.md", headingPath: [] })).toBe("cv.md");
+  it("names about.md as About me", () => {
+    expect(sourceLabel({ documentPath: "about.md", headingPath: [] })).toBe("About me");
+  });
+
+  it("shows any other document path as it is", () => {
+    expect(sourceLabel({ documentPath: "README.md", headingPath: [] })).toBe("README.md");
+  });
+
+  it("shows a nested document path as it is", () => {
+    expect(sourceLabel({ documentPath: "notes/ideas.md", headingPath: [] })).toBe("notes/ideas.md");
+  });
+
+  it("hides the document title and shows the section after the name", () => {
+    const source: ChatSource = { documentPath: "cv.md", headingPath: [CV_TITLE, "Profile"] };
+
+    expect(sourceLabel(source)).toBe("CV › Profile");
+  });
+
+  it("joins nested sections after the name with a chevron", () => {
+    const source: ChatSource = {
+      documentPath: "cv.md",
+      headingPath: [CV_TITLE, "Work experience", "Acme Payments"],
+    };
+
+    expect(sourceLabel(source)).toBe("CV › Work experience › Acme Payments");
+  });
+
+  it("is just the name when the only heading is the document title", () => {
+    expect(sourceLabel({ documentPath: "cv.md", headingPath: [CV_TITLE] })).toBe("CV");
+  });
+
+  it("hides the document title of an unknown document too", () => {
+    const source: ChatSource = {
+      documentPath: "README.md",
+      headingPath: ["Ask my portfolio", "Setup"],
+    };
+
+    expect(sourceLabel(source)).toBe("README.md › Setup");
   });
 
   it("keeps Polish characters", () => {
     const source: ChatSource = {
-      documentPath: "o-mnie.md",
-      headingPath: ["Doświadczenie", "Łódź – zespół żółwi"],
+      documentPath: "about.md",
+      headingPath: ["O mnie", "Doświadczenie", "Łódź – zespół żółwi"],
     };
 
-    expect(sourceLabel(source)).toBe("o-mnie.md › Doświadczenie › Łódź – zespół żółwi");
+    expect(sourceLabel(source)).toBe("About me › Doświadczenie › Łódź – zespół żółwi");
   });
+
+  it.each(["old-cv.md", "CV.md", "docs/cv.md", "About.md"])(
+    "shows %s as it is, because only the exact path is renamed",
+    (documentPath) => {
+      expect(sourceLabel({ documentPath, headingPath: [] })).toBe(documentPath);
+    },
+  );
 });
 
 describe("uniqueSources", () => {
@@ -233,5 +279,192 @@ describe("uniqueSources", () => {
     uniqueSources(sources);
 
     expect(sources).toEqual(copy);
+  });
+});
+
+describe("groupCitations", () => {
+  const TITLE = "Jane Doe — Senior Software Engineer";
+  const ACME: ChatSource = {
+    documentPath: "cv.md",
+    headingPath: [TITLE, "Work experience", "Acme"],
+  };
+  const GLOBEX: ChatSource = {
+    documentPath: "cv.md",
+    headingPath: [TITLE, "Work experience", "Globex"],
+  };
+  const README: ChatSource = { documentPath: "README.md", headingPath: ["Ask my portfolio"] };
+
+  function cite(source: ChatSource, citedText: string): Citation {
+    return { source, citedText };
+  }
+
+  it("returns an empty list for no citations", () => {
+    expect(groupCitations([])).toEqual([]);
+  });
+
+  it("makes one group with the label and quote of a single citation", () => {
+    const groups = groupCitations([cite(ACME, "Led the payments team at Acme.")]);
+
+    expect(groups).toEqual<SourceQuotes[]>([
+      {
+        source: ACME,
+        label: "CV › Work experience › Acme",
+        quotes: ["Led the payments team at Acme."],
+      },
+    ]);
+  });
+
+  it("puts quotes from the same source into one group in order", () => {
+    const citations = [cite(ACME, "Led the payments team."), cite(ACME, "Cut latency by 40%.")];
+
+    expect(groupCitations(citations)).toEqual<SourceQuotes[]>([
+      {
+        source: ACME,
+        label: "CV › Work experience › Acme",
+        quotes: ["Led the payments team.", "Cut latency by 40%."],
+      },
+    ]);
+  });
+
+  it("treats an equal source object as the same source", () => {
+    const copy: ChatSource = { documentPath: "cv.md", headingPath: [...ACME.headingPath] };
+
+    const groups = groupCitations([cite(ACME, "First."), cite(copy, "Second.")]);
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].quotes).toEqual(["First.", "Second."]);
+  });
+
+  it("orders groups by the first appearance of their source", () => {
+    const citations = [
+      cite(README, "Setup takes one command."),
+      cite(ACME, "Led the payments team."),
+      cite(README, "Uses pgvector."),
+      cite(GLOBEX, "Built the search service."),
+    ];
+
+    const groups = groupCitations(citations);
+
+    expect(groups.map((group) => group.source)).toEqual([README, ACME, GLOBEX]);
+    expect(groups[0].quotes).toEqual(["Setup takes one command.", "Uses pgvector."]);
+  });
+
+  it("uses the source object of the first citation for the group", () => {
+    const later: ChatSource = { documentPath: "cv.md", headingPath: [...ACME.headingPath] };
+
+    const [group] = groupCitations([cite(ACME, "First."), cite(later, "Second.")]);
+
+    expect(group.source).toBe(ACME);
+  });
+
+  it("treats different headings in the same document as different sources", () => {
+    const groups = groupCitations([cite(ACME, "At Acme."), cite(GLOBEX, "At Globex.")]);
+
+    expect(groups.map((group) => group.label)).toEqual([
+      "CV › Work experience › Acme",
+      "CV › Work experience › Globex",
+    ]);
+  });
+
+  it("treats the same headings in different documents as different sources", () => {
+    const about: ChatSource = { documentPath: "about.md", headingPath: [...ACME.headingPath] };
+
+    const groups = groupCitations([cite(ACME, "In the CV."), cite(about, "In about me.")]);
+
+    expect(groups.map((group) => group.source)).toEqual([ACME, about]);
+  });
+
+  it("compares headings as a list, not as joined text", () => {
+    const split: ChatSource = { documentPath: "cv.md", headingPath: ["a", "b"] };
+    const joined: ChatSource = { documentPath: "cv.md", headingPath: ["a › b"] };
+
+    const groups = groupCitations([cite(split, "Split."), cite(joined, "Joined.")]);
+
+    expect(groups).toHaveLength(2);
+  });
+
+  it("labels each group with sourceLabel", () => {
+    const groups = groupCitations([cite(README, "Uses pgvector."), cite(GLOBEX, "Search.")]);
+
+    expect(groups.map((group) => group.label)).toEqual([sourceLabel(README), sourceLabel(GLOBEX)]);
+  });
+
+  it("trims whitespace around quotes", () => {
+    const [group] = groupCitations([cite(ACME, "  \n Led the payments team.\t ")]);
+
+    expect(group.quotes).toEqual(["Led the payments team."]);
+  });
+
+  it("drops repeated quotes of the same source", () => {
+    const citations = [
+      cite(ACME, "Led the team."),
+      cite(ACME, "Cut costs."),
+      cite(ACME, "Led the team."),
+    ];
+
+    const [group] = groupCitations(citations);
+
+    expect(group.quotes).toEqual(["Led the team.", "Cut costs."]);
+  });
+
+  it("compares quotes after trimming when dropping repeats", () => {
+    const citations = [cite(ACME, "Led the team."), cite(ACME, "  Led the team.\n")];
+
+    const [group] = groupCitations(citations);
+
+    expect(group.quotes).toEqual(["Led the team."]);
+  });
+
+  it("keeps the same quote under two different sources", () => {
+    const citations = [cite(ACME, "Wrote Python."), cite(GLOBEX, "Wrote Python.")];
+
+    const groups = groupCitations(citations);
+
+    expect(groups.map((group) => group.quotes)).toEqual([["Wrote Python."], ["Wrote Python."]]);
+  });
+
+  it("drops empty and whitespace-only quotes", () => {
+    const citations = [cite(ACME, ""), cite(ACME, "Led the team."), cite(ACME, "  \n\t ")];
+
+    const [group] = groupCitations(citations);
+
+    expect(group.quotes).toEqual(["Led the team."]);
+  });
+
+  it("keeps a group with no quotes when all its quotes are empty", () => {
+    const citations = [cite(README, "  "), cite(ACME, "Led the team."), cite(README, "")];
+
+    expect(groupCitations(citations)).toEqual<SourceQuotes[]>([
+      { source: README, label: "README.md", quotes: [] },
+      { source: ACME, label: "CV › Work experience › Acme", quotes: ["Led the team."] },
+    ]);
+  });
+
+  it("keeps Polish characters in quotes and labels", () => {
+    const source: ChatSource = {
+      documentPath: "about.md",
+      headingPath: ["O mnie", "Zainteresowania"],
+    };
+
+    const [group] = groupCitations([cite(source, " Lubię żeglować po Śniardwach. ")]);
+
+    expect(group).toEqual<SourceQuotes>({
+      source,
+      label: "About me › Zainteresowania",
+      quotes: ["Lubię żeglować po Śniardwach."],
+    });
+  });
+
+  it("does not mutate its input", () => {
+    const citations = [
+      cite(ACME, "  Led the team. "),
+      cite(ACME, "Led the team."),
+      cite(README, ""),
+    ];
+    const copy = structuredClone(citations);
+
+    groupCitations(citations);
+
+    expect(citations).toEqual(copy);
   });
 });
