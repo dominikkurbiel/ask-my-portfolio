@@ -275,13 +275,18 @@ type FetchCall = { input: unknown; init: RequestInit | undefined };
 
 const encoder = new TextEncoder();
 
+// Chunks are handed out one read at a time, like a network connection. The end comes only
+// after the last chunk was read: controller.error() discards chunks still queued, so erroring
+// up front would lose them, unlike a real connection that drops after sending some data.
 function streamOf(chunks: Uint8Array[], end: "close" | "open" | Error = "close") {
+  let next = 0;
   return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const chunk of chunks) controller.enqueue(chunk);
-      if (end === "close") controller.close();
+    pull(controller) {
+      const chunk = chunks[next++];
+      if (chunk !== undefined) controller.enqueue(chunk);
+      else if (end === "close") controller.close();
       else if (end instanceof Error) controller.error(end);
-      // "open": the server keeps the connection open
+      // "open": the server keeps the connection open and sends nothing more
     },
   });
 }
