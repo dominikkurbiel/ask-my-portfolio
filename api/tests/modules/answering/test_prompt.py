@@ -345,3 +345,13 @@ def test_system_prompt_asks_to_translate_cited_facts_into_the_language_of_the_qu
 
     assert "every sentence" in prompt
     assert "translate" in prompt
+
+
+def test_system_prompt_limits_the_answer_in_sentences_not_characters() -> None:
+    # Measured: answers ran long and were cut off at max_tokens. A model sees tokens, not
+    # letters, so a limit it can keep is counted in sentences.
+    prompt = build_system_prompt("Jane Doe").lower()
+
+    assert "at most three sentences" in prompt
+    assert "at most four short bullet points" in prompt
+    assert "mention each fact once" in prompt

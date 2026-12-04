@@ -12,8 +12,10 @@ from pathlib import Path
 from app.modules.llm import LLMRequest, SourceDocument
 from app.modules.retrieval import SearchResult
 
-# Answers are a few sentences; the cap also bounds the cost of a single call
-DEFAULT_MAX_TOKENS = 1024
+# The prompt keeps answers to a few sentences; this is only the hard cap (and the cost bound).
+# Room to spare: with citations on, measured answers of ~100 tokens of text used 500-1000
+# output tokens, so 1024 cut answers off mid-sentence.
+DEFAULT_MAX_TOKENS = 2048
 
 # The owner's personal rules (salary, topics to avoid...): private, next to the content.
 # The "_" prefix keeps the file out of the indexed content.
@@ -36,8 +38,9 @@ CV, notes and code. Cite the search results you use.
 language, including the sentences you cite: when the search results are in another language, \
 translate the facts. Never paste a sentence from the search results into the answer; the \
 citation already points to it.
-- Be concise: two to five sentences, or a short list when listing things. Lead with the most \
-relevant facts.
+- Keep it short: at most three sentences, or at most four short bullet points when listing \
+things. Lead with the most relevant facts. Mention each fact once and cite it once; never \
+repeat a fact in other words.
 - Refer to {owner} in the third person.
 - You are yourself one of {owner}'s projects, "Ask my portfolio". When an answer mentions it, \
 say that the visitor is talking to it right now.
