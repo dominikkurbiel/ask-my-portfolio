@@ -739,11 +739,13 @@ async def test_incomplete_stream_is_still_an_incomplete_stream_error() -> None:
 # before a ~100-token answer and the answer was cut off)
 
 
-def test_haiku_requests_turn_thinking_off() -> None:
+def test_haiku_requests_turn_thinking_off_at_low_effort() -> None:
+    # Measured again on Haiku 5.5: "disabled" alone still produced a thinking block (~600 of
+    # 780 output tokens); low effort is what removed it
     params = build_message_params(_request(model="claude-haiku-5-5"))
 
     assert params.get("thinking") == {"type": "disabled"}
-    assert "output_config" not in params
+    assert params.get("output_config") == {"effort": "low"}
 
 
 @pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-5-5"])
@@ -752,3 +754,56 @@ def test_models_that_cannot_turn_thinking_off_ask_for_low_effort(model: str) -> 
 
     assert params.get("output_config") == {"effort": "low"}
     assert "thinking" not in params
+
+
+# Joining text blocks: with citations, Claude splits its answer into several text blocks (a
+# cited claim is a block of its own). Measured: "…a software house" + "He has worked…" was
+# shown as "software houseHe has…", because blocks were joined with nothing between them.
+
+
+def _blocks(*blocks: str) -> list[RawMessageStreamEvent]:
+    events: list[RawMessageStreamEvent] = [_message_start()]
+    for index, text in enumerate(blocks):
+        events += [_text_block_start(index), _text(text, index), _block_stop(index)]
+    return [*events, _message_delta(output_tokens=20), _message_stop()]
+
+
+def _joined(events: list[LLMEvent]) -> str:
+    return "".join(event.text for event in events if isinstance(event, TextDelta))
+
+
+async def test_text_blocks_are_joined_with_a_space() -> None:
+    events = await _translate(_blocks("Pracował w software house", "He has worked in teams"))
+
+    assert _joined(events) == "Pracował w software house He has worked in teams"
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ("Jane built ", "a billing service", "Jane built a billing service"),
+        ("Jane built", " a billing service", "Jane built a billing service"),
+        ("First paragraph.\n\n", "Second paragraph", "First paragraph.\n\nSecond paragraph"),
+        ("Jane built a billing service", ".", "Jane built a billing service."),
+        ("Jane built a billing service", ", in Python", "Jane built a billing service, in Python"),
+        ("Two things (React", ") and Python", "Two things (React) and Python"),
+    ],
+)
+async def test_no_space_is_added_where_there_already_is_one_or_before_punctuation(
+    first: str, second: str, expected: str
+) -> None:
+    events = await _translate(_blocks(first, second))
+
+    assert _joined(events) == expected
+
+
+async def test_the_first_text_block_gets_no_leading_space() -> None:
+    events = await _translate(_blocks("Jane built a billing service"))
+
+    assert _joined(events) == "Jane built a billing service"
+
+
+async def test_a_new_block_after_an_empty_block_still_gets_a_space() -> None:
+    events = await _translate(_blocks("Jane built", "", "a billing service"))
+
+    assert _joined(events) == "Jane built a billing service"

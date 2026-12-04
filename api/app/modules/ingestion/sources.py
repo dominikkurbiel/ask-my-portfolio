@@ -3,6 +3,10 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+# documents.source of the owner's own markdown (the content/ folder). Only this source may pin
+# chunks: text from other sources (GitHub repositories) can be written by other people.
+CONTENT_SOURCE = "content"
+
 
 @dataclass(frozen=True)
 class SourceFile:

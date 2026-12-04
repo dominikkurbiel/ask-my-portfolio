@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.answering import (
     DEFAULT_MAX_TOKENS,
+    AnswerDone,
     AnswerEvent,
     PreparedAnswer,
     answer,
@@ -208,3 +209,92 @@ async def test_prepared_and_streamed_answer_yields_the_same_events_as_answer(
 
     assert events == expected
     assert via_parts.requests == via_answer.requests
+
+
+# Pinned chunks (<!-- pin -->) are always sent
+
+PINNED_CV = (
+    "# Jane Doe\n\n"
+    "## Profile\n<!-- pin -->\n\n"
+    "Senior engineer, eight years of experience.\n\n"
+    "## Experience\n\n"
+    "Built a billing service handling payments and retries.\n\n"
+    "## Skills\n\n"
+    "Python, PostgreSQL, TypeScript.\n"
+)
+
+
+async def index_pinned_sample(session: AsyncSession) -> None:
+    await index_documents(
+        session,
+        embedder(),
+        source="content",
+        files=[SourceFile(path="cv.md", text=PINNED_CV), SourceFile(path="about.md", text=ABOUT)],
+    )
+
+
+async def test_prepare_answer_sends_the_pinned_chunk_first(session: AsyncSession) -> None:
+    await index_pinned_sample(session)
+
+    prepared = await prepare_answer(
+        QUESTION, session=session, embedder=embedder(), owner_name=OWNER
+    )
+
+    first = prepared.results[0]
+    assert first.pinned
+    assert first.heading_path == ("Jane Doe", "Profile")
+    assert prepared.request.documents[0].source == f"chunk:{first.chunk_id}"
+
+
+async def test_prepare_answer_sends_pinned_chunks_then_the_search_results(
+    session: AsyncSession,
+) -> None:
+    await index_pinned_sample(session)
+    expected = await search_chunks(
+        session, embedder(), QUESTION, limit=DEFAULT_LIMIT, include_pinned=True
+    )
+
+    prepared = await prepare_answer(
+        QUESTION, session=session, embedder=embedder(), owner_name=OWNER
+    )
+
+    assert prepared.results == tuple(expected)
+    assert prepared.request == build_request(
+        QUESTION, expected, model=DEFAULT_MODEL, owner_name=OWNER, max_tokens=DEFAULT_MAX_TOKENS
+    )
+
+
+async def test_prepare_answer_sends_a_pinned_chunk_unrelated_to_the_question(
+    session: AsyncSession,
+) -> None:
+    await index_pinned_sample(session)
+
+    prepared = await prepare_answer(
+        QUESTION, session=session, embedder=embedder(), owner_name=OWNER, limit=1
+    )
+
+    assert [(result.heading_path[-1], result.pinned) for result in prepared.results] == [
+        ("Profile", True),
+        ("Experience", False),
+    ]
+    assert len(prepared.request.documents) == 2
+
+
+async def test_citation_of_a_pinned_chunk_becomes_a_source(session: AsyncSession) -> None:
+    await index_pinned_sample(session)
+    prepared = await prepare_answer(
+        QUESTION, session=session, embedder=embedder(), owner_name=OWNER, limit=1
+    )
+    profile = prepared.results[0]
+    llm = FakeLLMProvider(
+        [
+            CitationDelta(source=f"chunk:{profile.chunk_id}", cited_text="eight years"),
+            Completed(usage=Usage(input_tokens=900, output_tokens=40), stop_reason="end_turn"),
+        ]
+    )
+
+    events = await collect(stream_answer(prepared, llm))
+
+    done = events[-1]
+    assert isinstance(done, AnswerDone)
+    assert [source.heading_path for source in done.sources] == [("Jane Doe", "Profile")]

@@ -4,7 +4,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 import pytest
 from sqlalchemy import delete, func, select
@@ -43,6 +43,7 @@ from app.modules.llm import (
     estimate_max_cost_usd,
 )
 from app.modules.telemetry import LLMRequestRecord, RequestStatus
+from tests.integration.tags import unique_tag
 
 pytestmark = pytest.mark.integration
 
@@ -129,7 +130,7 @@ async def source(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterato
 @pytest.fixture
 async def marker(sessionmaker: async_sessionmaker[AsyncSession], source: str) -> AsyncIterator[str]:
     """A token unique to the test: put it in every question; its rows are deleted afterwards."""
-    token = f"[{uuid.uuid4()}]"
+    token = f"[{unique_tag()}]"
     try:
         yield token
     finally:
@@ -494,6 +495,25 @@ async def test_too_long_question_records_one_rejected_row_at_zero_cost(
     assert row.cost_usd == Decimal(0)
 
 
+async def test_contact_data_crossing_the_cut_is_masked_not_half_stored(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    # Cut first and masked after, "jane.doe@example.com" was stored as "jane.doe@exa"
+    head = f"{marker} "
+    email = "jane.doe@example.com"
+    question = head + "a " * ((MAX_QUESTION_CHARS - len(head) - 8) // 2) + email + " thanks"
+    assert len(question[:MAX_QUESTION_CHARS]) == MAX_QUESTION_CHARS
+    assert email not in question[:MAX_QUESTION_CHARS]
+    assert "jane.doe@" in question[:MAX_QUESTION_CHARS]
+
+    with pytest.raises(QuestionTooLongError):
+        await collect(ask(question, deps(sessionmaker)))
+
+    row = await row_for(marker, sessionmaker)
+    assert "jane.doe" not in row.question
+    assert "[email]" in row.question
+
+
 async def test_too_long_question_is_stored_cut_to_the_limit(
     marker: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:
@@ -643,7 +663,9 @@ async def test_model_failure_propagates_and_is_recorded_at_the_max_cost(
     (row,) = await rows_for(marker, sessionmaker)
     assert row.status == RequestStatus.ERROR
     assert row.error == "LLMError"
-    assert row.cost_usd == estimate_max_cost_usd(llm.requests[0])
+    # The column keeps 8 decimals and the recorder rounds the ceiling up, never down
+    ceiling = estimate_max_cost_usd(llm.requests[0])
+    assert row.cost_usd == ceiling.quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
 
 
 async def test_consumer_closing_early_records_one_cancelled_row(

@@ -11,12 +11,9 @@ from app.config import Settings, get_settings
 from app.db import create_engine
 from app.modules.embeddings import Embedder, create_embedder
 from app.modules.ingestion.indexing import IndexReport, index_documents
-from app.modules.ingestion.sources import SourceFile, load_markdown_files
+from app.modules.ingestion.sources import CONTENT_SOURCE, SourceFile, load_markdown_files
 
 logger = logging.getLogger(__name__)
-
-# Name under which the markdown content folder is stored in documents.source
-CONTENT_SOURCE = "content"
 
 
 async def index_content(

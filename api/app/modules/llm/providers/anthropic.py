@@ -13,6 +13,7 @@ from anthropic.types import (
     MessageParam,
     OutputConfigParam,
     RawContentBlockDeltaEvent,
+    RawContentBlockStartEvent,
     RawMessageDeltaEvent,
     RawMessageStartEvent,
     RawMessageStreamEvent,
@@ -89,15 +90,27 @@ async def translate_events(
     start_usage: AnthropicUsage | None = None
     output_tokens = 0
     stop_reason: str | None = None
+    # The answer's text so far ends with this character ("" before any text)
+    last_char = ""
+    block_started = False
 
     async for event in events:
         if isinstance(event, RawMessageStartEvent):
             # Input and cache tokens are known when the message starts
             start_usage = event.message.usage
+        elif isinstance(event, RawContentBlockStartEvent):
+            block_started = event.content_block.type == "text"
         elif isinstance(event, RawContentBlockDeltaEvent):
             delta = event.delta
             if isinstance(delta, AnthropicTextDelta):
-                yield TextDelta(delta.text)
+                text = delta.text
+                if not text:
+                    continue
+                if block_started and _needs_space(last_char, text[0]):
+                    text = " " + text
+                block_started = False
+                last_char = text[-1]
+                yield TextDelta(text)
             elif (
                 isinstance(delta, CitationsDelta)
                 and delta.citation.type == "search_result_location"
@@ -114,6 +127,25 @@ async def translate_events(
     if stop_reason is None:
         raise IncompleteStreamError("The stream ended before the model finished its answer")
     yield Completed(usage=_usage(start_usage, output_tokens), stop_reason=stop_reason)
+
+
+# No space after an opening bracket or quote, none before closing punctuation
+_NO_SPACE_AFTER = "([{\"'„«"
+_NO_SPACE_BEFORE = ".,;:!?)]}…\"'”»"
+
+
+def _needs_space(last_char: str, first_char: str) -> bool:
+    """Whether two text blocks need a space between them.
+
+    With citations Claude splits an answer into text blocks (a cited claim is a block of its
+    own), and a block often starts without the space that separates it from the previous one.
+    """
+    return bool(last_char) and not (
+        last_char.isspace()
+        or first_char.isspace()
+        or last_char in _NO_SPACE_AFTER
+        or first_char in _NO_SPACE_BEFORE
+    )
 
 
 def _usage(start: AnthropicUsage | None, output_tokens: int) -> Usage:

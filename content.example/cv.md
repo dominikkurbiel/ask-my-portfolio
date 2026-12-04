@@ -3,6 +3,7 @@
 Senior Software Engineer · TypeScript / Python · Remote
 
 ## Profile
+<!-- pin -->
 
 Senior engineer with 8 years of experience building web applications and APIs, strongest in
 TypeScript, React and Python. Enjoys performance work, testing and turning business requirements into

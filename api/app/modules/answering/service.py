@@ -87,7 +87,8 @@ async def prepare_answer(
     max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> PreparedAnswer:
     """The database part: retrieve the chunks and build the request. Fast (milliseconds)."""
-    results = await search_chunks(session, embedder, question, limit=limit)
+    # Pinned chunks (e.g. the CV's summary) are always sent, on top of the `limit` best matches
+    results = await search_chunks(session, embedder, question, limit=limit, include_pinned=True)
     request = build_request(
         question,
         results,

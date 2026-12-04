@@ -76,6 +76,10 @@ The assistant answers from the markdown files in `content/`. That folder is **gi
 code is public, but my real CV and about-me are deployed to the server only, so they can't be bulk
 downloaded from the repository and can be changed without leaving a trace in git history.
 
+Everything indexed is public in practice: answers quote the cited passages word for word, so
+keep out of `content/` anything you don't want shown (the assistant's rules only steer what it
+writes).
+
 `content.example/` holds fictional sample content (Jane Doe) used by tests and CI. To run the
 assistant about yourself, put your own `cv.md` and `about.md` in `content/` (the sample folder's
 README explains how to structure them).
@@ -98,12 +102,13 @@ docker-compose.yml   local PostgreSQL + pgvector
 - [x] Indexing: CV and about-me markdown, local multilingual embeddings
 - [x] Vector search (top 5 chunks by cosine similarity, HNSW index)
 - [x] Answers with citations, model registry, cost tracking, daily budget
-- [ ] Streaming chat UI with feedback
-- [ ] Admin panel: conversations, traces, costs, runtime settings (GitHub OAuth)
+- [x] Streaming chat UI: Server-Sent Events, readable sources with the cited quotes, 👍/👎 feedback,
+      pinned profile section, contact data masked in the logs
+- [ ] Evaluation set: retrieval and answer quality (LLM-as-judge), model comparison
+- [ ] Admin panel: conversations, traces, costs, feedback, runtime settings (GitHub OAuth)
 - [ ] Indexing GitHub repositories, code chunked by functions with permalinks to lines
-- [ ] Evaluation set: retrieval and answer quality, model comparison
 - [ ] Hybrid search (full-text + vectors, reciprocal rank fusion)
 - [ ] Abuse protection: rate limiting, Turnstile, answer cache, budget alerts
 - [ ] Follow-up questions (multi-turn)
 - [ ] Automatic re-indexing on push (GitHub webhooks, Postgres job queue)
-- [ ] Live demo
+- [ ] Live demo, and a chat bubble to embed on my website (`widget.js` + an `/embed` page)

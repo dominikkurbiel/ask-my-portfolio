@@ -328,3 +328,30 @@ def test_system_prompt_knows_it_is_the_ask_my_portfolio_project() -> None:
     prompt = build_system_prompt("Jane Doe")
 
     assert "Ask my portfolio" in prompt
+
+
+def test_system_prompt_says_visitors_contact_data_is_not_stored_or_passed_on() -> None:
+    # A visitor may leave a phone number or e-mail for the owner: the assistant must say it
+    # can't keep or forward it (it's masked in the logs) and point to direct contact instead
+    prompt = build_system_prompt("Jane Doe")
+
+    assert "can't store or pass on" in prompt
+    assert "contact Jane Doe directly" in prompt
+
+
+def test_system_prompt_asks_to_translate_cited_facts_into_the_language_of_the_question() -> None:
+    # Measured: with citations on, Haiku pasted cited English sentences into a Polish answer
+    prompt = build_system_prompt("Jane Doe").lower()
+
+    assert "every sentence" in prompt
+    assert "translate" in prompt
+
+
+def test_system_prompt_limits_the_answer_in_sentences_not_characters() -> None:
+    # Measured: answers ran long and were cut off at max_tokens. A model sees tokens, not
+    # letters, so a limit it can keep is counted in sentences.
+    prompt = build_system_prompt("Jane Doe").lower()
+
+    assert "at most three sentences" in prompt
+    assert "at most four short bullet points" in prompt
+    assert "mention each fact once" in prompt
