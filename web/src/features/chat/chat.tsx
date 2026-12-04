@@ -2,13 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { isStreaming, type AssistantMessage, type ChatMessage } from "./chat-reducer";
-import {
-  MAX_QUESTION_CHARS,
-  canAsk,
-  describeAnswer,
-  sourceLabel,
-  uniqueSources,
-} from "./describe-chat";
+import { MAX_QUESTION_CHARS, canAsk, describeAnswer, groupCitations } from "./describe-chat";
 import { useChat } from "./use-chat";
 
 const SUGGESTED_QUESTIONS = [
@@ -95,7 +89,7 @@ function Conversation({ messages, busy }: { messages: ChatMessage[]; busy: boole
 
 function Answer({ message }: { message: AssistantMessage }) {
   const { notice, tone } = describeAnswer(message);
-  const sources = uniqueSources(message.sources);
+  const sources = groupCitations(message.citations);
 
   return (
     <li className="chat__answer">
@@ -107,8 +101,22 @@ function Answer({ message }: { message: AssistantMessage }) {
         <div className="chat__sources">
           <p className="chat__sources-title">Sources</p>
           <ul>
-            {sources.map((source) => (
-              <li key={sourceLabel(source)}>{sourceLabel(source)}</li>
+            {sources.map(({ label, quotes }) => (
+              <li key={label}>
+                {quotes.length > 0 ? (
+                  // <details>: a native disclosure, keyboard and screen-reader friendly for free
+                  <details className="chat__source">
+                    <summary>{label}</summary>
+                    {quotes.map((quote) => (
+                      <blockquote key={quote} className="chat__quote">
+                        {quote}
+                      </blockquote>
+                    ))}
+                  </details>
+                ) : (
+                  <span className="chat__source">{label}</span>
+                )}
+              </li>
             ))}
           </ul>
         </div>

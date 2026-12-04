@@ -15,7 +15,6 @@ import {
   groupCitations,
   sourceLabel,
   type SourceQuotes,
-  uniqueSources,
 } from "./describe-chat";
 
 const GENERIC_ERROR = "Something went wrong. Please try again.";
@@ -235,53 +234,6 @@ describe("sourceLabel", () => {
   );
 });
 
-describe("uniqueSources", () => {
-  const ACME: ChatSource = { documentPath: "cv.md", headingPath: ["Experience", "Acme"] };
-  const GLOBEX: ChatSource = { documentPath: "cv.md", headingPath: ["Experience", "Globex"] };
-  const README: ChatSource = { documentPath: "README.md", headingPath: [] };
-
-  it("returns an empty list for no sources", () => {
-    expect(uniqueSources([])).toEqual([]);
-  });
-
-  it("removes a source with the same document and headings", () => {
-    const sources = [ACME, README, { ...ACME, headingPath: [...ACME.headingPath] }];
-
-    expect(uniqueSources(sources)).toEqual([ACME, README]);
-  });
-
-  it("keeps the order of first occurrence", () => {
-    const sources = [README, ACME, README, GLOBEX, ACME];
-
-    expect(uniqueSources(sources)).toEqual([README, ACME, GLOBEX]);
-  });
-
-  it("treats different headings in the same document as different sources", () => {
-    expect(uniqueSources([ACME, GLOBEX])).toEqual([ACME, GLOBEX]);
-  });
-
-  it("treats the same headings in different documents as different sources", () => {
-    const other: ChatSource = { documentPath: "about.md", headingPath: ["Experience", "Acme"] };
-
-    expect(uniqueSources([ACME, other])).toEqual([ACME, other]);
-  });
-
-  it("compares headings as a list, not as joined text", () => {
-    const joined: ChatSource = { documentPath: "cv.md", headingPath: ["Experience › Acme"] };
-
-    expect(uniqueSources([ACME, joined])).toEqual([ACME, joined]);
-  });
-
-  it("does not mutate its input", () => {
-    const sources = [ACME, ACME, GLOBEX];
-    const copy = structuredClone(sources);
-
-    uniqueSources(sources);
-
-    expect(sources).toEqual(copy);
-  });
-});
-
 describe("groupCitations", () => {
   const TITLE = "Jane Doe — Senior Software Engineer";
   const ACME: ChatSource = {
@@ -332,7 +284,7 @@ describe("groupCitations", () => {
     const groups = groupCitations([cite(ACME, "First."), cite(copy, "Second.")]);
 
     expect(groups).toHaveLength(1);
-    expect(groups[0].quotes).toEqual(["First.", "Second."]);
+    expect(groups[0]?.quotes).toEqual(["First.", "Second."]);
   });
 
   it("orders groups by the first appearance of their source", () => {
@@ -346,7 +298,7 @@ describe("groupCitations", () => {
     const groups = groupCitations(citations);
 
     expect(groups.map((group) => group.source)).toEqual([README, ACME, GLOBEX]);
-    expect(groups[0].quotes).toEqual(["Setup takes one command.", "Uses pgvector."]);
+    expect(groups[0]?.quotes).toEqual(["Setup takes one command.", "Uses pgvector."]);
   });
 
   it("uses the source object of the first citation for the group", () => {
@@ -354,7 +306,7 @@ describe("groupCitations", () => {
 
     const [group] = groupCitations([cite(ACME, "First."), cite(later, "Second.")]);
 
-    expect(group.source).toBe(ACME);
+    expect(group?.source).toBe(ACME);
   });
 
   it("treats different headings in the same document as different sources", () => {
@@ -392,7 +344,7 @@ describe("groupCitations", () => {
   it("trims whitespace around quotes", () => {
     const [group] = groupCitations([cite(ACME, "  \n Led the payments team.\t ")]);
 
-    expect(group.quotes).toEqual(["Led the payments team."]);
+    expect(group?.quotes).toEqual(["Led the payments team."]);
   });
 
   it("drops repeated quotes of the same source", () => {
@@ -404,7 +356,7 @@ describe("groupCitations", () => {
 
     const [group] = groupCitations(citations);
 
-    expect(group.quotes).toEqual(["Led the team.", "Cut costs."]);
+    expect(group?.quotes).toEqual(["Led the team.", "Cut costs."]);
   });
 
   it("compares quotes after trimming when dropping repeats", () => {
@@ -412,7 +364,7 @@ describe("groupCitations", () => {
 
     const [group] = groupCitations(citations);
 
-    expect(group.quotes).toEqual(["Led the team."]);
+    expect(group?.quotes).toEqual(["Led the team."]);
   });
 
   it("keeps the same quote under two different sources", () => {
@@ -428,7 +380,7 @@ describe("groupCitations", () => {
 
     const [group] = groupCitations(citations);
 
-    expect(group.quotes).toEqual(["Led the team."]);
+    expect(group?.quotes).toEqual(["Led the team."]);
   });
 
   it("keeps a group with no quotes when all its quotes are empty", () => {

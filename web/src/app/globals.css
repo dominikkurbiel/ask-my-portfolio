@@ -209,10 +209,33 @@ body {
 }
 
 .chat__sources li {
-  font-family: var(--font-path);
   font-size: 0.8125rem;
   color: var(--fg);
   overflow-wrap: anywhere;
+}
+
+.chat__source summary,
+span.chat__source {
+  font-family: var(--font-path);
+}
+
+.chat__source summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.chat__source summary:hover {
+  color: var(--accent);
+}
+
+/* The cited text itself: the evidence behind the answer, in the material's own words */
+.chat__quote {
+  margin: var(--space-1) 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  color: var(--muted);
+  background: var(--bg);
+  border-radius: var(--radius);
+  /* The source is markdown wrapped at a fixed width: let it flow to the bubble's width instead */
 }
 
 .chat__composer {

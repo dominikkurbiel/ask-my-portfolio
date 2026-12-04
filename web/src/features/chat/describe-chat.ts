@@ -2,7 +2,7 @@
  * What the chat shows, decided in pure functions; the components only render the results.
  */
 import type { ChatSource } from "@/lib/api/chat-stream";
-import { isStreaming, type AssistantMessage, type ChatState } from "./chat-reducer";
+import { isStreaming, type AssistantMessage, type ChatState, type Citation } from "./chat-reducer";
 
 /** Mirrors the API's guardrail; the API still checks it. */
 export const MAX_QUESTION_CHARS = 500;
@@ -49,18 +49,42 @@ export function describeAnswer(message: AssistantMessage): AnswerDescription {
   }
 }
 
+// Visitors never see the indexed files, so the known ones get a readable name
+const DOCUMENT_NAMES: Partial<Record<string, string>> = {
+  "cv.md": "CV",
+  "about.md": "About me",
+};
+
+/**
+ * "CV › Profile": the document's name, then the section.
+ *
+ * The first heading is taken to be the document's title (its H1) and is left out, as the name
+ * already says which document it is. A document without an H1 loses its first section here.
+ */
 export function sourceLabel(source: ChatSource): string {
-  return [source.documentPath, ...source.headingPath].join(" › ");
+  const name = DOCUMENT_NAMES[source.documentPath] ?? source.documentPath;
+  return [name, ...source.headingPath.slice(1)].join(" › ");
 }
 
-/** Sources without repeats, in the order they first appear. */
-export function uniqueSources(sources: ChatSource[]): ChatSource[] {
-  const seen = new Set<string>();
-  return sources.filter((source) => {
-    // JSON of the parts as a list: ["a › b"] and ["a", "b"] stay different
-    const key = JSON.stringify([source.documentPath, ...source.headingPath]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+// JSON of the parts as a list: ["a › b"] and ["a", "b"] stay different
+function sourceKey(source: ChatSource): string {
+  return JSON.stringify([source.documentPath, ...source.headingPath]);
+}
+
+export type SourceQuotes = { source: ChatSource; label: string; quotes: string[] };
+
+/** The cited texts of an answer, grouped by source, in the order they first appear. */
+export function groupCitations(citations: Citation[]): SourceQuotes[] {
+  const groups = new Map<string, SourceQuotes>();
+  for (const { source, citedText } of citations) {
+    const key = sourceKey(source);
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = { source, label: sourceLabel(source), quotes: [] };
+      groups.set(key, group);
+    }
+    const quote = citedText.trim();
+    if (quote !== "" && !group.quotes.includes(quote)) group.quotes.push(quote);
+  }
+  return [...groups.values()];
 }
