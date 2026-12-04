@@ -30,9 +30,10 @@ async def chat(body: ChatRequest, request: Request) -> StreamingResponse:
     return StreamingResponse(
         _stream(body.question, deps),
         media_type="text/event-stream",
-        # no-cache: proxies must not store or buffer the stream; X-Accel-Buffering: nginx-style
-        # proxies flush each event instead of collecting the whole answer first
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        # no-cache: proxies must not store the stream. no-transform: they must not change it
+        # either; compression (e.g. the Next.js proxy's gzip) buffers the events and the whole
+        # answer arrives at once. X-Accel-Buffering: nginx-style proxies flush each event.
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 

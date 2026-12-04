@@ -203,7 +203,20 @@ async def test_streams_the_answer_as_server_sent_events(database_url: str, marke
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
-    assert response.headers["cache-control"] == "no-cache"
+    assert "no-cache" in response.headers["cache-control"]
+
+
+async def test_intermediaries_may_not_compress_or_buffer_the_stream(
+    database_url: str, marker: str
+) -> None:
+    # Measured: the Next.js dev proxy gzipped the stream, so the whole answer arrived at once.
+    # no-transform tells every proxy (Next.js, a CDN) to pass the bytes through untouched.
+    async with client_for(settings(database_url), llm=FakeLLMProvider(FINISHED)) as client:
+        response = await client.post("/api/chat", json={"question": question_with(marker)})
+
+    directives = {part.strip() for part in response.headers["cache-control"].split(",")}
+    assert directives == {"no-cache", "no-transform"}
+    assert response.headers["x-accel-buffering"] == "no"
 
 
 async def test_text_events_arrive_in_order_and_the_stream_ends_with_done(
