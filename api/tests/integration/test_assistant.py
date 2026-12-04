@@ -495,6 +495,25 @@ async def test_too_long_question_records_one_rejected_row_at_zero_cost(
     assert row.cost_usd == Decimal(0)
 
 
+async def test_contact_data_crossing_the_cut_is_masked_not_half_stored(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    # Cut first and masked after, "jane.doe@example.com" was stored as "jane.doe@exa"
+    head = f"{marker} "
+    email = "jane.doe@example.com"
+    question = head + "a " * ((MAX_QUESTION_CHARS - len(head) - 8) // 2) + email + " thanks"
+    assert len(question[:MAX_QUESTION_CHARS]) == MAX_QUESTION_CHARS
+    assert email not in question[:MAX_QUESTION_CHARS]
+    assert "jane.doe@" in question[:MAX_QUESTION_CHARS]
+
+    with pytest.raises(QuestionTooLongError):
+        await collect(ask(question, deps(sessionmaker)))
+
+    row = await row_for(marker, sessionmaker)
+    assert "jane.doe" not in row.question
+    assert "[email]" in row.question
+
+
 async def test_too_long_question_is_stored_cut_to_the_limit(
     marker: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:

@@ -23,7 +23,12 @@ from app.modules.guardrails import (
     load_runtime_settings,
 )
 from app.modules.llm import LLMProvider
+from app.modules.privacy import mask_personal_data
 from app.modules.telemetry import record_llm_request
+
+# An e-mail is at most 254 characters: masking this much past the limit catches contact data
+# that crosses the cut, while a huge question is never scanned in full
+_MASK_MARGIN = 300
 
 
 def _utc_now() -> datetime:
@@ -82,8 +87,11 @@ async def ask(
 
     recorded = record_llm_request(
         guarded(),
-        # A rejected, too-long question is stored cut to the limit, never in full
-        question=question[:MAX_QUESTION_CHARS],
+        # A rejected, too-long question is stored cut to the limit, never in full. Masked
+        # before the cut: an e-mail cut in half would no longer be recognised.
+        question=mask_personal_data(question[: MAX_QUESTION_CHARS + _MASK_MARGIN])[
+            :MAX_QUESTION_CHARS
+        ],
         model=settings.model,
         sessionmaker=deps.sessionmaker,
         rejected=(GuardrailError,),

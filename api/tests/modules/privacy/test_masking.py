@@ -195,3 +195,50 @@ def test_already_masked_placeholders_are_left_as_they_are() -> None:
     masked = mask_personal_data(text)
 
     assert masked == text
+
+
+# Formats found in the security review (each was stored unmasked)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Call me: tel.123456789", "Call me: tel.[phone]"),
+        ("nr123456789", "nr[phone]"),
+        ("Phone 123  456  789 please", "Phone [phone] please"),
+        ("123 - 456 - 789", "[phone]"),
+        ("+48  600 700 800", "[phone]"),
+    ],
+)
+def test_phone_numbers_glued_to_text_or_with_wider_separators_are_masked(
+    text: str, expected: str
+) -> None:
+    assert mask_personal_data(text) == expected
+
+
+def test_full_width_digits_are_masked() -> None:
+    # Normalised (NFKC) first: full-width digits become ASCII digits
+    assert (
+        mask_personal_data("Call \uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19")
+        == "Call [phone]"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["jan\uff20example.com", "jan(at)example.com", "jan [at] example.com", "jan (at) example.com"],
+)
+def test_lightly_disguised_emails_are_masked(text: str) -> None:
+    assert mask_personal_data(text) == "[email]"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Python 3.13.1, 2019 - 2023",
+        "Prices: 12.50 / 13.75 / 14.00",
+        "Scored 3.5 on a 1-5 scale",
+    ],
+)
+def test_wider_separators_do_not_join_short_numbers_into_a_phone(text: str) -> None:
+    assert mask_personal_data(text) == text
