@@ -13,8 +13,8 @@ from app.modules.llm import LLMRequest, SourceDocument
 from app.modules.retrieval import SearchResult
 
 # The prompt keeps answers to a few sentences; this is only the hard cap (and the cost bound).
-# Room to spare: with citations on, measured answers of ~100 tokens of text used 500-1000
-# output tokens, so 1024 cut answers off mid-sentence.
+# Room to spare: hidden thinking counts towards it too (measured: a ~100-token answer cut off
+# at 1024 when the model thought first).
 DEFAULT_MAX_TOKENS = 2048
 
 # The owner's personal rules (salary, topics to avoid...): private, next to the content.

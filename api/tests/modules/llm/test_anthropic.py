@@ -739,11 +739,13 @@ async def test_incomplete_stream_is_still_an_incomplete_stream_error() -> None:
 # before a ~100-token answer and the answer was cut off)
 
 
-def test_haiku_requests_turn_thinking_off() -> None:
+def test_haiku_requests_turn_thinking_off_at_low_effort() -> None:
+    # Measured again on Haiku 5.5: "disabled" alone still produced a thinking block (~600 of
+    # 780 output tokens); low effort is what removed it
     params = build_message_params(_request(model="claude-haiku-5-5"))
 
     assert params.get("thinking") == {"type": "disabled"}
-    assert "output_config" not in params
+    assert params.get("output_config") == {"effort": "low"}
 
 
 @pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-5-5"])

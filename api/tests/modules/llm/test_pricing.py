@@ -464,11 +464,12 @@ def test_cost_with_unknown_model_raises_value_error() -> None:
 # Request options per model
 
 
-def test_haiku_answers_without_thinking() -> None:
+def test_haiku_answers_without_thinking_at_low_effort() -> None:
+    # "disabled" alone didn't stop Haiku 5.5 from thinking; low effort did
     info = get_model(HAIKU)
 
     assert info.thinking == {"type": "disabled"}
-    assert info.effort is None
+    assert info.effort == "low"
 
 
 @pytest.mark.parametrize("model_id", [SONNET, OPUS])

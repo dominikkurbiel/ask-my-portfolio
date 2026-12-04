@@ -60,6 +60,10 @@ HAIKU = ModelInfo(
     long_prompt_prices=_prices("0.50", "2.50", "0.05", "0.625", "1.00"),
     long_prompt_threshold=100_000,
     thinking={"type": "disabled"},
+    # Measured: with thinking "disabled" alone Haiku 5.5 still sent a thinking block (~600 of
+    # 780 output tokens). Effort is the lever that actually lowers it; at "low" the same
+    # question used 214 tokens and no thinking block.
+    effort="low",
 )
 
 # The middle option: about 20x Haiku's price per answer, for when evals show Haiku falls short
