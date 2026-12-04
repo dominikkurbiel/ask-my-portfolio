@@ -2,7 +2,13 @@
  * What the chat shows, decided in pure functions; the components only render the results.
  */
 import type { ChatSource } from "@/lib/api/chat-stream";
-import { isStreaming, type AssistantMessage, type ChatState, type Citation } from "./chat-reducer";
+import {
+  isStreaming,
+  type AssistantMessage,
+  type ChatState,
+  type Citation,
+  type Rating,
+} from "./chat-reducer";
 
 /** Mirrors the API's guardrail; the API still checks it. */
 export const MAX_QUESTION_CHARS = 500;
@@ -87,4 +93,25 @@ export function groupCitations(citations: Citation[]): SourceQuotes[] {
     if (quote !== "" && !group.quotes.includes(quote)) group.quotes.push(quote);
   }
   return [...groups.values()];
+}
+
+/** Whether the 👍/👎 buttons are shown under an answer. */
+export function canRate(message: AssistantMessage): boolean {
+  return (
+    message.requestId !== null &&
+    (message.status === "done" || message.status === "truncated" || message.status === "refused")
+  );
+}
+
+/** The pressed button: the click on its way, otherwise the saved rating. */
+export function displayedRating(message: AssistantMessage): Rating | null {
+  return message.feedback.sending ?? message.feedback.rating;
+}
+
+/** The line next to the buttons, if any. */
+export function describeFeedback(message: AssistantMessage): string | null {
+  const { rating, sending, failed } = message.feedback;
+  if (failed) return "Couldn't save your rating. Please try again.";
+  if (rating !== null && sending === null) return "Thanks for the feedback.";
+  return null;
 }

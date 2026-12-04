@@ -1,8 +1,16 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { isStreaming, type AssistantMessage, type ChatMessage } from "./chat-reducer";
-import { MAX_QUESTION_CHARS, canAsk, describeAnswer, groupCitations } from "./describe-chat";
+import { isStreaming, type AssistantMessage, type ChatMessage, type Rating } from "./chat-reducer";
+import {
+  MAX_QUESTION_CHARS,
+  canAsk,
+  canRate,
+  describeAnswer,
+  describeFeedback,
+  displayedRating,
+  groupCitations,
+} from "./describe-chat";
 import { useChat } from "./use-chat";
 
 const SUGGESTED_QUESTIONS = [
@@ -13,7 +21,7 @@ const SUGGESTED_QUESTIONS = [
 
 /** The whole chat: the conversation and the question box. Fills the height of its parent. */
 export function Chat() {
-  const { state, ask, stop } = useChat();
+  const { state, ask, stop, rate } = useChat();
   const [question, setQuestion] = useState("");
   const streaming = isStreaming(state);
 
@@ -28,7 +36,7 @@ export function Chat() {
       {state.messages.length === 0 ? (
         <Suggestions onPick={send} />
       ) : (
-        <Conversation messages={state.messages} busy={streaming} />
+        <Conversation messages={state.messages} busy={streaming} onRate={rate} />
       )}
       <Composer
         question={question}
@@ -59,7 +67,13 @@ function Suggestions({ onPick }: { onPick: (question: string) => void }) {
   );
 }
 
-function Conversation({ messages, busy }: { messages: ChatMessage[]; busy: boolean }) {
+type ConversationProps = {
+  messages: ChatMessage[];
+  busy: boolean;
+  onRate: (messageId: string, rating: Rating) => void;
+};
+
+function Conversation({ messages, busy, onRate }: ConversationProps) {
   const log = useRef<HTMLOListElement>(null);
   const last = messages.at(-1);
 
@@ -80,14 +94,19 @@ function Conversation({ messages, busy }: { messages: ChatMessage[]; busy: boole
             {message.text}
           </li>
         ) : (
-          <Answer key={message.id} message={message} />
+          <Answer key={message.id} message={message} onRate={onRate} />
         ),
       )}
     </ol>
   );
 }
 
-function Answer({ message }: { message: AssistantMessage }) {
+type AnswerProps = {
+  message: AssistantMessage;
+  onRate: (messageId: string, rating: Rating) => void;
+};
+
+function Answer({ message, onRate }: AnswerProps) {
   const { notice, tone } = describeAnswer(message);
   const sources = groupCitations(message.citations);
 
@@ -121,7 +140,47 @@ function Answer({ message }: { message: AssistantMessage }) {
           </ul>
         </div>
       )}
+      {canRate(message) && (
+        <Feedback message={message} onRate={(rating) => onRate(message.id, rating)} />
+      )}
     </li>
+  );
+}
+
+const RATING_BUTTONS: { rating: Rating; icon: string; label: string }[] = [
+  { rating: "up", icon: "👍", label: "Helpful answer" },
+  { rating: "down", icon: "👎", label: "Unhelpful answer" },
+];
+
+type FeedbackProps = { message: AssistantMessage; onRate: (rating: Rating) => void };
+
+function Feedback({ message, onRate }: FeedbackProps) {
+  const pressed = displayedRating(message);
+  const status = describeFeedback(message);
+
+  return (
+    <div className="chat__feedback">
+      {RATING_BUTTONS.map(({ rating, icon, label }) => (
+        // aria-pressed: a toggle button, announced as "pressed" by screen readers
+        <button
+          key={rating}
+          type="button"
+          className="chat__rate"
+          aria-label={label}
+          aria-pressed={pressed === rating}
+          onClick={() => onRate(rating)}
+        >
+          <span aria-hidden="true">{icon}</span>
+        </button>
+      ))}
+      {/* role="status": the thanks or the error is announced without moving focus */}
+      <span
+        role="status"
+        className={message.feedback.failed ? "chat__feedback-status--error" : undefined}
+      >
+        {status}
+      </span>
+    </div>
   );
 }
 

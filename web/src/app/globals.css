@@ -238,6 +238,47 @@ span.chat__source {
   /* The source is markdown wrapped at a fixed width: let it flow to the bubble's width instead */
 }
 
+.chat__feedback {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+/* Quiet until used: grey icons that take colour on hover or when chosen */
+.chat__rate {
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.875rem;
+  line-height: 1;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.chat__rate:hover,
+.chat__rate[aria-pressed="true"] {
+  filter: none;
+  opacity: 1;
+}
+
+.chat__rate[aria-pressed="true"] {
+  background: var(--question);
+  border-color: var(--line);
+}
+
+.chat__feedback [role="status"] {
+  margin-left: var(--space-1);
+}
+
+.chat__feedback-status--error {
+  color: var(--error);
+}
+
 .chat__composer {
   padding: var(--space-3);
   border-top: 1px solid var(--line);

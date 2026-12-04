@@ -9,6 +9,19 @@ export type Citation = { source: ChatSource; citedText: string };
 
 export type AnswerStatus = "streaming" | "done" | "truncated" | "refused" | "error" | "cancelled";
 
+export type Rating = "up" | "down";
+
+/**
+ * A visitor's rating of one answer. `rating` is what the server confirmed; `sending` is the
+ * click on its way, shown at once (optimistic) and dropped if saving fails.
+ */
+export type Feedback = { rating: Rating | null; sending: Rating | null; failed: boolean };
+
+const NO_FEEDBACK: Feedback = { rating: null, sending: null, failed: false };
+
+// Answers the model gave; errors and cancelled streams have nothing to rate
+const RATEABLE: ReadonlySet<AnswerStatus> = new Set(["done", "truncated", "refused"]);
+
 export type UserMessage = { id: string; role: "user"; text: string };
 
 export type AssistantMessage = {
@@ -19,6 +32,8 @@ export type AssistantMessage = {
   sources: ChatSource[];
   status: AnswerStatus;
   errorCode?: string;
+  requestId: string | null;
+  feedback: Feedback;
 };
 
 export type ChatMessage = UserMessage | AssistantMessage;
@@ -28,7 +43,10 @@ export type ChatState = { messages: ChatMessage[] };
 export type ChatAction =
   | { type: "asked"; id: string; question: string }
   | { type: "received"; event: ChatEvent }
-  | { type: "cancelled" };
+  | { type: "cancelled" }
+  | { type: "rated"; messageId: string; rating: Rating }
+  | { type: "ratingSaved"; messageId: string; rating: Rating }
+  | { type: "ratingFailed"; messageId: string; rating: Rating };
 
 export const initialChatState: ChatState = { messages: [] };
 
@@ -53,6 +71,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             citations: [],
             sources: [],
             status: "streaming",
+            requestId: null,
+            feedback: NO_FEEDBACK,
           },
         ],
       };
@@ -61,6 +81,26 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return updateStreamingAnswer(state, (answer) => applyEvent(answer, action.event));
     case "cancelled":
       return updateStreamingAnswer(state, (answer) => ({ ...answer, status: "cancelled" }));
+    case "rated":
+      return updateFeedback(state, action.messageId, (answer) => {
+        const { feedback } = answer;
+        if (answer.requestId === null || !RATEABLE.has(answer.status)) return null;
+        // One rating on its way at a time; re-sending the saved one is only a retry
+        if (feedback.sending !== null) return null;
+        if (feedback.rating === action.rating && !feedback.failed) return null;
+        return { ...feedback, sending: action.rating, failed: false };
+      });
+    case "ratingSaved":
+      return updateFeedback(state, action.messageId, ({ feedback }) =>
+        // Only the answer to what is being sent counts; anything else is stale
+        feedback.sending === action.rating
+          ? { rating: action.rating, sending: null, failed: false }
+          : null,
+      );
+    case "ratingFailed":
+      return updateFeedback(state, action.messageId, ({ feedback }) =>
+        feedback.sending === action.rating ? { ...feedback, sending: null, failed: true } : null,
+      );
   }
 }
 
@@ -83,6 +123,7 @@ function applyEvent(answer: AssistantMessage, event: ChatEvent): AssistantMessag
         ...answer,
         sources: event.sources,
         status: STATUS_BY_STOP_REASON[event.stopReason] ?? "done",
+        requestId: event.requestId,
       };
     case "error":
       return { ...answer, status: "error", errorCode: event.code };
@@ -102,4 +143,22 @@ function updateStreamingAnswer(
   const answer = streamingAnswer(state);
   if (answer === null) return state;
   return { messages: [...state.messages.slice(0, -1), update(answer)] };
+}
+
+/**
+ * Change the feedback of the answer with `messageId` (any answer, not only the last one).
+ * `update` returns null for "nothing to do": the same state object comes back.
+ */
+function updateFeedback(
+  state: ChatState,
+  messageId: string,
+  update: (answer: AssistantMessage) => Feedback | null,
+): ChatState {
+  const index = state.messages.findIndex((message) => message.id === messageId);
+  const answer = state.messages[index];
+  if (answer?.role !== "assistant") return state;
+  const feedback = update(answer);
+  if (feedback === null) return state;
+  const updated = { ...answer, feedback };
+  return { messages: state.messages.map((message, i) => (i === index ? updated : message)) };
 }

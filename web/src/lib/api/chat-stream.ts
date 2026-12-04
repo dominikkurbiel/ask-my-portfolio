@@ -17,7 +17,8 @@ export type ChatSource = { documentPath: string; headingPath: string[] };
 export type ChatEvent =
   | { type: "text"; text: string }
   | { type: "citation"; source: ChatSource; citedText: string }
-  | { type: "done"; sources: ChatSource[]; stopReason: string }
+  // requestId: how to refer to this answer later (feedback); null if the server sent none
+  | { type: "done"; sources: ChatSource[]; stopReason: string; requestId: string | null }
   | { type: "error"; code: string };
 
 // --- SSE parsing -----------------------------------------------------------------------
@@ -115,7 +116,13 @@ export function toChatEvent(message: SseMessage): ChatEvent | null {
       }
       const sources = payload.sources.map(toSource);
       if (sources.some((source) => source === null)) return INVALID;
-      return { type: "done", sources: sources as ChatSource[], stopReason: payload.stop_reason };
+      return {
+        type: "done",
+        sources: sources as ChatSource[],
+        stopReason: payload.stop_reason,
+        // Only feedback needs it: a missing or odd id disables rating, never the answer
+        requestId: typeof payload.request_id === "string" ? payload.request_id : null,
+      };
     }
     default:
       return typeof payload.code === "string" ? { type: "error", code: payload.code } : INVALID;
