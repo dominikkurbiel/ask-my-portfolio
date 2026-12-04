@@ -23,8 +23,9 @@ from app.modules.llm import LLMError
 
 logger = logging.getLogger(__name__)
 
-# A hard cap on the request body, checked before anything runs. The guardrail's limit on the
-# stripped question is lower (500); this one only stops absurd payloads early.
+# A cap on the question in the request body, checked when the body is validated (before the
+# assistant runs, but after the server has read the body: the size of the body itself is capped
+# by the reverse proxy). The guardrail's limit on the stripped question is lower (500).
 MAX_BODY_QUESTION_CHARS = 2000
 
 
