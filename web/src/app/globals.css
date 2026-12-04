@@ -1,10 +1,27 @@
+/* Design tokens: every colour and font used by components comes from here */
 :root {
-  --bg: #fafaf9;
-  --fg: #1c1917;
-  --muted: #78716c;
-  --ok: #16a34a;
-  --warning: #d97706;
-  --error: #dc2626;
+  --bg: #f1f4f2;
+  --surface: #ffffff;
+  --fg: #17211d;
+  --muted: #56645e;
+  --line: #d5ddd8;
+  --question: #e2e9e5;
+  --accent: #1f47b8; /* sources: the one thing that stands out */
+  --accent-fg: #ffffff;
+  --ok: #15803d;
+  --warning: #a35c00;
+  --error: #c2261d;
+  --focus: #1f47b8;
+
+  --font-body: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-path: var(--font-mono), ui-monospace, "SF Mono", Menlo, monospace;
+
+  --radius: 0.375rem;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
 }
 
 * {
@@ -13,23 +30,56 @@
 
 body {
   margin: 0;
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    sans-serif;
+  font-family: var(--font-body);
+  font-size: 1rem;
+  line-height: 1.55;
   background: var(--bg);
   color: var(--fg);
 }
 
-.home {
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: 4rem 1.5rem;
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
-.home p {
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Full page: header, the chat filling the rest, a small footer */
+.home {
+  display: flex;
+  flex-direction: column;
+  max-width: 44rem;
+  height: 100dvh;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4) var(--space-2);
+}
+
+.home__header h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.home__header p {
+  margin: var(--space-1) 0 var(--space-4);
   color: var(--muted);
+}
+
+.home__footer {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.home__footer p {
+  margin: var(--space-2) 0 0;
 }
 
 .status--ok strong {
@@ -42,4 +92,178 @@ body {
 
 .status--error strong {
   color: var(--error);
+}
+
+/* Chat: works full page and inside a small iframe (it fills its parent's height) */
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.chat__empty {
+  flex: 1;
+  padding: var(--space-6) var(--space-4);
+  overflow-y: auto;
+}
+
+.chat__empty p {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+}
+
+.chat__suggestions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat__suggestions button {
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  text-align: left;
+  color: var(--fg);
+  background: var(--question);
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.chat__suggestions button:hover {
+  background: var(--line);
+}
+
+.chat__log {
+  flex: 1;
+  margin: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* A transcript rather than bubbles: the question as a heading line, the answer as prose */
+.chat__question {
+  margin-top: var(--space-6);
+  padding: var(--space-2) var(--space-3);
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--question);
+  border-radius: var(--radius);
+}
+
+.chat__question:first-child {
+  margin-top: 0;
+}
+
+.chat__answer {
+  padding: var(--space-3) var(--space-3) 0;
+}
+
+.chat__text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat__notice {
+  margin: var(--space-2) 0 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.chat__notice--warning {
+  color: var(--warning);
+}
+
+.chat__notice--error {
+  color: var(--error);
+}
+
+/* The memorable part: where the answer comes from, as paths into the material */
+.chat__sources {
+  margin-top: var(--space-3);
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--accent);
+}
+
+.chat__sources-title {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.chat__sources ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat__sources li {
+  font-family: var(--font-path);
+  font-size: 0.8125rem;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.chat__composer {
+  padding: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.chat__composer textarea {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  resize: none;
+}
+
+.chat__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.chat__privacy {
+  flex: 1;
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.chat__counter {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.chat__button {
+  padding: var(--space-2) var(--space-4);
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent-fg);
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.chat__button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
