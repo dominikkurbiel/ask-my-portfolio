@@ -148,6 +148,11 @@ def _needs_space(last_char: str, first_char: str) -> bool:
     )
 
 
+def usage_from_anthropic(usage: AnthropicUsage) -> Usage:
+    """Port usage from a finished (not streamed) message's usage."""
+    return _usage(usage, usage.output_tokens)
+
+
 def _usage(start: AnthropicUsage | None, output_tokens: int) -> Usage:
     if start is None:
         return Usage(input_tokens=0, output_tokens=output_tokens)

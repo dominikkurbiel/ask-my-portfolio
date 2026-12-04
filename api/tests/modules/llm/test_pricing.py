@@ -478,3 +478,17 @@ def test_thinking_models_answer_with_low_effort(model_id: str) -> None:
 
     assert info.thinking is None
     assert info.effort == "low"
+
+
+def test_a_batch_costs_half_of_every_kind_of_token() -> None:
+    usage = Usage(
+        input_tokens=1_000_000,
+        output_tokens=1_000_000,
+        cache_read_input_tokens=1_000_000,
+        cache_write_5m_input_tokens=1_000_000,
+        cache_write_1h_input_tokens=1_000_000,
+    )
+
+    assert cost_usd("claude-sonnet-5-5", usage, batch=True) == cost_usd(
+        "claude-sonnet-5-5", usage
+    ) * Decimal("0.5")
