@@ -26,7 +26,13 @@ from app.modules.answering import (
 )
 from app.modules.llm import DEFAULT_MODEL, LLMError, Usage, cost_usd
 from app.modules.retrieval import SearchResult
-from app.modules.telemetry import LLMRequestRecord, RequestStatus, record_llm_request
+from app.modules.telemetry import (
+    LLMRequestRecord,
+    RequestOrigin,
+    RequestStatus,
+    record_llm_call,
+    record_llm_request,
+)
 from tests.integration.tags import unique_tag
 
 pytestmark = pytest.mark.integration
@@ -156,6 +162,7 @@ async def record(
     sessionmaker: async_sessionmaker[AsyncSession],
     clock: FakeClock | None = None,
     model: str = MODEL,
+    origin: RequestOrigin = RequestOrigin.CHAT,
 ) -> list[AnswerEvent]:
     clock = clock or FakeClock()
     return [
@@ -166,6 +173,7 @@ async def record(
             model=model,
             sessionmaker=sessionmaker,
             clock=clock,
+            origin=origin,
         )
     ]
 
@@ -1457,3 +1465,82 @@ async def test_cancelled_request_stores_the_masked_partial_answer(
     row = await row_for(question, sessionmaker)
     assert row.status == RequestStatus.CANCELLED
     assert row.answer == "Call [phone] "
+
+
+# Origin: who asked
+
+
+async def test_a_recorded_answer_comes_from_the_chat_by_default(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(FINISHED, question=question, sessionmaker=sessionmaker)
+
+    assert (await row_for(question, sessionmaker)).origin == RequestOrigin.CHAT
+
+
+async def test_a_recorded_answer_keeps_the_origin_it_was_given(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record(
+        FINISHED, question=question, sessionmaker=sessionmaker, origin=RequestOrigin.EVAL_ANSWER
+    )
+
+    assert (await row_for(question, sessionmaker)).origin == RequestOrigin.EVAL_ANSWER
+
+
+# record_llm_call: one finished call that isn't a visitor's answer (e.g. the eval judge)
+
+
+async def test_record_llm_call_saves_one_row_with_its_cost_and_tokens(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await record_llm_call(
+        sessionmaker,
+        origin=RequestOrigin.EVAL_JUDGE,
+        model=MODEL,
+        prompt=question,
+        output='{"refused": false}',
+        status=RequestStatus.OK,
+        stop_reason="end_turn",
+        usage=Usage(input_tokens=1200, output_tokens=300),
+        cost_usd=Decimal("0.00525"),
+        duration_ms=1800,
+    )
+
+    row = await row_for(question, sessionmaker)
+    assert row.origin == RequestOrigin.EVAL_JUDGE
+    assert (row.model, row.status, row.stop_reason, row.error) == (MODEL, "ok", "end_turn", None)
+    assert (row.input_tokens, row.output_tokens) == (1200, 300)
+    assert row.cost_usd == Decimal("0.00525")
+    assert row.duration_ms == 1800
+    assert row.time_to_first_token_ms is None
+    assert row.answer == '{"refused": false}'
+    assert (row.retrieved, row.sources) == ([], [])
+
+
+async def test_record_llm_call_masks_contact_data_in_prompt_and_output(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    prompt = f"Grade it [{unique_tag()}]: write to jane.doe@example.com"
+    try:
+        await record_llm_call(
+            sessionmaker,
+            origin=RequestOrigin.EVAL_JUDGE,
+            model=MODEL,
+            prompt=prompt,
+            output="Call +48 600 700 800",
+            status=RequestStatus.ERROR,
+            error="invalid_output",
+            usage=Usage(input_tokens=1, output_tokens=1),
+            cost_usd=Decimal(0),
+            duration_ms=10,
+        )
+        masked = prompt.replace("jane.doe@example.com", "[email]")
+        row = await row_for(masked, sessionmaker)
+        assert row.answer == "Call [phone]"
+        assert row.error == "invalid_output"
+    finally:
+        async with sessionmaker() as session, session.begin():
+            await session.execute(
+                delete(LLMRequestRecord).where(LLMRequestRecord.question.like("Grade it [%"))
+            )
