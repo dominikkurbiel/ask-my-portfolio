@@ -74,7 +74,7 @@ type ConversationProps = {
 };
 
 function Conversation({ messages, busy, onRate }: ConversationProps) {
-  const log = useRef<HTMLOListElement>(null);
+  const log = useRef<HTMLDivElement>(null);
   const last = messages.at(-1);
 
   // Follow the answer as it grows, unless the visitor scrolled up to read something
@@ -86,18 +86,21 @@ function Conversation({ messages, busy, onRate }: ConversationProps) {
   }, [last]);
 
   return (
-    // aria-busy: screen readers wait for the finished answer instead of reading every chunk
-    <ol className="chat__log" ref={log} role="log" aria-live="polite" aria-busy={busy}>
-      {messages.map((message) =>
-        message.role === "user" ? (
-          <li key={message.id} className="chat__question">
-            {message.text}
-          </li>
-        ) : (
-          <Answer key={message.id} message={message} onRate={onRate} />
-        ),
-      )}
-    </ol>
+    // aria-busy: screen readers wait for the finished answer instead of reading every chunk.
+    // role="log" on a wrapper: on the <ol> itself it would hide the list from screen readers.
+    <div className="chat__log" ref={log} role="log" aria-live="polite" aria-busy={busy}>
+      <ol className="chat__messages">
+        {messages.map((message) =>
+          message.role === "user" ? (
+            <li key={message.id} className="chat__question">
+              {message.text}
+            </li>
+          ) : (
+            <Answer key={message.id} message={message} onRate={onRate} />
+          ),
+        )}
+      </ol>
+    </div>
   );
 }
 
@@ -234,15 +237,17 @@ function Composer({ question, onChange, onSend, onStop, streaming, canSend }: Co
             {length}/{MAX_QUESTION_CHARS}
           </p>
         )}
-        {streaming ? (
-          <button type="button" className="chat__button" onClick={onStop}>
-            Stop
-          </button>
-        ) : (
-          <button type="submit" className="chat__button" disabled={!canSend}>
-            Ask
-          </button>
-        )}
+        {/* One button that changes role, not two swapped: a keyboard user on Stop keeps their
+            focus when the answer ends. aria-disabled, not disabled: a disabled button would
+            drop the focus too (sending an empty question is ignored anyway). */}
+        <button
+          type={streaming ? "button" : "submit"}
+          className="chat__button"
+          onClick={streaming ? onStop : undefined}
+          aria-disabled={!streaming && !canSend}
+        >
+          {streaming ? "Stop" : "Ask"}
+        </button>
       </div>
     </form>
   );

@@ -143,9 +143,13 @@ body {
 
 .chat__log {
   flex: 1;
-  margin: 0;
   padding: var(--space-4);
   overflow-y: auto;
+}
+
+.chat__messages {
+  margin: 0;
+  padding: 0;
   list-style: none;
 }
 
@@ -327,7 +331,7 @@ span.chat__source {
   cursor: pointer;
 }
 
-.chat__button:disabled {
+.chat__button[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }
