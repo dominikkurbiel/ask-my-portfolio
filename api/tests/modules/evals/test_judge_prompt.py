@@ -285,8 +285,9 @@ def test_user_message_contains_every_passage_title_and_text() -> None:
 
     user = build_judge_prompt(judge_input(passages=passages)).user
 
+    assert '<passage title="Experience &gt; Acme Payments">' in user
+    assert '<passage title="Skills">' in user
     for passage in passages:
-        assert passage.title in user
         assert passage.text in user
 
 

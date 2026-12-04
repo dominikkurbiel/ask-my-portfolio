@@ -16,18 +16,38 @@ from app.modules.evals.dataset import (
     Language,
     load_dataset,
 )
+from app.modules.evals.judge import (
+    JUDGE_OUTPUT_SCHEMA,
+    FactVerdict,
+    JudgedPassage,
+    JudgeInput,
+    JudgePrompt,
+    JudgeVerdict,
+    build_judge_prompt,
+)
+from app.modules.evals.scoring import CaseScore, InvalidVerdictError, score_case
 
 __all__ = [
     "ANSWERABLE",
+    "JUDGE_OUTPUT_SCHEMA",
     "MAX_ANSWER_WORDS",
     "MAX_BULLETS",
     "MAX_COPIED_WORDS",
     "AnswerSnapshot",
+    "CaseScore",
     "Category",
     "CodeChecks",
     "DatasetError",
     "EvalCase",
+    "FactVerdict",
+    "InvalidVerdictError",
+    "JudgeInput",
+    "JudgePrompt",
+    "JudgeVerdict",
+    "JudgedPassage",
     "Language",
+    "build_judge_prompt",
     "load_dataset",
     "run_code_checks",
+    "score_case",
 ]
