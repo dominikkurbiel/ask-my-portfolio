@@ -99,6 +99,7 @@ async def index_documents(
                     embedding=embedding,
                     embedding_model=embedder.model_name,
                     content_hash=text_hash,
+                    pinned=chunk.pinned,
                 )
             )
 

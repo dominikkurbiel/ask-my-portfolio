@@ -3,18 +3,27 @@
 Each chunk remembers the path of headings above it, which is prepended to the text that gets
 embedded (contextual chunking): a short section like "Billing service" still carries the
 information about which job and which document it belongs to.
+
+A `<!-- pin -->` comment in a section marks its chunks as pinned: always sent to the model,
+whatever the search finds (e.g. the CV's short summary, which broad questions tend to miss).
 """
 
 import re
 from dataclasses import dataclass
 
 # Bump whenever chunking logic changes: stored documents chunked by an older version are re-chunked
-CHUNKER_VERSION = 1
+CHUNKER_VERSION = 2
 
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*$")
 _CODE_FENCE = re.compile(r"^\s*```")
 # Leading spaces go too, so "text <!-- note --> more" doesn't end up with a double space
 _HTML_COMMENT = re.compile(r"[ \t]*<!--.*?-->", re.DOTALL)
+# The pin marker, spelled loosely; matched like any comment (with its leading spaces), so the
+# section's text is exactly the same with or without it and its embedding can be reused
+_PIN_MARKER = re.compile(r"[ \t]*<!--\s*pin\s*-->", re.IGNORECASE)
+# Stands in for a pin marker while the document is split into sections: comments are removed
+# before splitting, but which section held the marker must survive. NUL never occurs in text.
+_PIN = "\x00"
 _BLANK_LINE_RUN = re.compile(r"\n{3,}")
 _WORD = re.compile(r"\S+")
 
@@ -27,6 +36,8 @@ class Chunk:
 
     heading_path: tuple[str, ...]
     content: str
+    # Marked with <!-- pin -->: always sent to the model, on top of the search results
+    pinned: bool = False
 
     @property
     def text(self) -> str:
@@ -50,19 +61,26 @@ def chunk_markdown(markdown: str, *, max_chars: int = 1500) -> list[Chunk]:
     if max_chars < 1:
         raise ValueError("max_chars must be positive")
 
+    without_comments = _HTML_COMMENT.sub("", _PIN_MARKER.sub(_PIN, markdown))
     chunks: list[Chunk] = []
-    for heading_path, body in _sections(_HTML_COMMENT.sub("", markdown)):
+    for heading_path, body, pinned in _sections(without_comments):
         content = _normalize(body)
         if content:
-            chunks.extend(Chunk(heading_path, piece) for piece in _split(content, max_chars))
+            chunks.extend(
+                Chunk(heading_path, piece, pinned=pinned) for piece in _split(content, max_chars)
+            )
     return chunks
 
 
-def _sections(markdown: str) -> list[tuple[tuple[str, ...], str]]:
-    """Return (heading path, body) for every section, in document order."""
-    sections: list[tuple[tuple[str, ...], str]] = []
+def _sections(markdown: str) -> list[tuple[tuple[str, ...], str, bool]]:
+    """Return (heading path, body, pinned) for every section, in document order.
+
+    `markdown` has its pin markers replaced by _PIN; they are removed from the bodies here.
+    """
+    sections: list[tuple[tuple[str, ...], str, bool]] = []
     path: list[tuple[int, str]] = []  # (heading level, heading text)
     body: list[str] = []
+    pinned = False
     in_code_block = False
 
     for line in markdown.splitlines():
@@ -70,17 +88,22 @@ def _sections(markdown: str) -> list[tuple[tuple[str, ...], str]]:
             in_code_block = not in_code_block
         heading = None if in_code_block else _HEADING.match(line)
         if heading is None:
-            body.append(line)
+            # A marker inside a code block is an example, not an instruction
+            pinned = pinned or (_PIN in line and not in_code_block)
+            body.append(line.replace(_PIN, ""))
             continue
 
-        sections.append((tuple(text for _, text in path), "\n".join(body)))
+        sections.append((tuple(text for _, text in path), "\n".join(body), pinned))
         level = len(heading.group(1))
         # A heading closes every open section at its own level or deeper
         path = [(open_level, text) for open_level, text in path if open_level < level]
-        path.append((level, heading.group(2)))
+        title = heading.group(2)
+        # "## Profile <!-- pin -->" pins the section it opens
+        pinned = _PIN in title
+        path.append((level, title.replace(_PIN, "").rstrip()))
         body = []
 
-    sections.append((tuple(text for _, text in path), "\n".join(body)))
+    sections.append((tuple(text for _, text in path), "\n".join(body), pinned))
     return sections
 
 

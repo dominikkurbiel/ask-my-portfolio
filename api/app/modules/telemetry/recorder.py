@@ -65,6 +65,7 @@ async def record_llm_request(
                             "document_path": result.document_path,
                             "heading_path": list(result.heading_path),
                             "score": result.score,
+                            "pinned": result.pinned,
                         }
                         for result in event.retrieved
                     ]

@@ -3,7 +3,16 @@
 from datetime import datetime
 
 from pgvector.sqlalchemy import VECTOR
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    func,
+)
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -72,5 +81,7 @@ class ChunkRecord(Base):
     embedding_model: Mapped[str] = mapped_column(String(200))
     # sha256 of the embedded text: unchanged chunks reuse their stored embedding
     content_hash: Mapped[str] = mapped_column(String(64))
+    # Marked with <!-- pin --> in the content: always sent to the model with the search results
+    pinned: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     document: Mapped[DocumentRecord] = relationship(back_populates="chunks")
