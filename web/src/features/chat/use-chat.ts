@@ -20,13 +20,21 @@ export function useChat() {
 
   const ask = useCallback(
     async (question: string) => {
-      if (!canAsk(question, state)) return;
+      // request.current, not only the rendered state: two calls before a re-render must not
+      // start two paid answers
+      if (!canAsk(question, state) || request.current !== null) return;
       const controller = new AbortController();
       request.current = controller;
       nextId.current += 1;
       dispatch({ type: "asked", id: String(nextId.current), question });
-      for await (const event of streamChat(question.trim(), { signal: controller.signal })) {
-        dispatch({ type: "received", event });
+      try {
+        for await (const event of streamChat(question.trim(), { signal: controller.signal })) {
+          // Stopped by the visitor: a late event must not reach the next answer
+          if (controller.signal.aborted) break;
+          dispatch({ type: "received", event });
+        }
+      } finally {
+        if (request.current === controller) request.current = null;
       }
     },
     [state],
@@ -34,6 +42,7 @@ export function useChat() {
 
   const stop = useCallback(() => {
     request.current?.abort();
+    request.current = null;
     dispatch({ type: "cancelled" });
   }, []);
 
