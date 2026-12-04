@@ -78,8 +78,9 @@ def build_message_params(request: LLMRequest) -> MessageParams:
     model = get_model(request.model)
     if model.thinking is not None:
         params["thinking"] = cast(ThinkingConfigParam, dict(model.thinking))
-    if model.effort is not None:
-        params["output_config"] = cast(OutputConfigParam, {"effort": model.effort})
+    effort = request.effort or model.effort
+    if effort is not None:
+        params["output_config"] = cast(OutputConfigParam, {"effort": effort})
     return params
 
 

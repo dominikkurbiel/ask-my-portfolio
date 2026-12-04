@@ -9,7 +9,7 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
-from app.modules.llm import LLMRequest, SourceDocument
+from app.modules.llm import Effort, LLMRequest, SourceDocument
 from app.modules.retrieval import SearchResult
 
 # The prompt keeps answers to a few sentences; this is only the hard cap (and the cost bound).
@@ -98,6 +98,7 @@ def build_request(
     owner_name: str,
     owner_rules: str = "",
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    effort: Effort | None = None,
 ) -> LLMRequest:
     return LLMRequest(
         model=model,
@@ -105,4 +106,5 @@ def build_request(
         documents=to_documents(results),
         question=question.strip(),
         max_tokens=max_tokens,
+        effort=effort,
     )

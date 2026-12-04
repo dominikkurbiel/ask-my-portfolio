@@ -237,6 +237,17 @@ async def test_ask_sends_one_request_with_the_model_from_the_settings(
     assert done_of(events).cost_usd == cost_usd(SONNET, USAGE)
 
 
+async def test_ask_uses_the_models_own_effort_unless_given_one(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    llm = FakeLLMProvider(FINISHED)
+
+    await collect(ask(question_with(marker), deps(sessionmaker, llm=llm)))
+    await collect(ask(question_with(marker), deps(sessionmaker, llm=llm), effort="medium"))
+
+    assert [request.effort for request in llm.requests] == [None, "medium"]
+
+
 async def test_ask_builds_the_system_prompt_from_the_owner_name_and_rules(
     marker: str, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> None:

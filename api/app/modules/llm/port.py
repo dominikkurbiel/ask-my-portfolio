@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from app.modules.llm.costs import Usage
+from app.modules.llm.registry import Effort
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,8 @@ class LLMRequest:
     documents: tuple[SourceDocument, ...]  # data to answer from, never instructions
     question: str
     max_tokens: int
+    # None: the model's own setting from the registry. Evals set it to compare efforts.
+    effort: Effort | None = None
 
 
 @dataclass(frozen=True)

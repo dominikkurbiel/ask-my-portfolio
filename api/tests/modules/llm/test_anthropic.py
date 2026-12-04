@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Callable, Iterable
+from dataclasses import replace
 from types import TracebackType
 from typing import Self, cast
 
@@ -754,6 +755,19 @@ def test_models_that_cannot_turn_thinking_off_ask_for_low_effort(model: str) -> 
 
     assert params.get("output_config") == {"effort": "low"}
     assert "thinking" not in params
+
+
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
+def test_an_effort_in_the_request_overrides_the_models_own(model: str) -> None:
+    params = build_message_params(replace(_request(model=model), effort="medium"))
+
+    assert params.get("output_config") == {"effort": "medium"}
+
+
+def test_an_effort_override_keeps_haikus_thinking_off() -> None:
+    params = build_message_params(replace(_request(model="claude-haiku-5-5"), effort="high"))
+
+    assert params.get("thinking") == {"type": "disabled"}
 
 
 # Joining text blocks: with citations, Claude splits its answer into several text blocks (a

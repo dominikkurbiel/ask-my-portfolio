@@ -8,6 +8,10 @@ Adding a model of another provider is a new entry here plus an adapter for its A
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Literal
+
+# How much the model may reason before answering (the API's output_config.effort)
+type Effort = Literal["low", "medium", "high", "max"]
 
 
 @dataclass(frozen=True)
@@ -36,7 +40,7 @@ class ModelInfo:
     # default adaptive thinking, Haiku spent ~850 of 1024 output tokens thinking and the answer
     # was cut off. Models that accept it turn thinking off; the others ask for low effort.
     thinking: Mapping[str, str] | None = None  # sent as the `thinking` parameter
-    effort: str | None = None  # sent as output_config.effort
+    effort: Effort | None = None  # output_config.effort, unless a request overrides it
 
 
 def _prices(

@@ -16,7 +16,7 @@ from app.modules.llm.port import (
 )
 from app.modules.llm.providers.anthropic import usage_from_anthropic
 from app.modules.llm.providers.fake import FakeLLMProvider
-from app.modules.llm.registry import DEFAULT_MODEL, MODELS, ModelInfo, Prices, get_model
+from app.modules.llm.registry import DEFAULT_MODEL, MODELS, Effort, ModelInfo, Prices, get_model
 
 __all__ = [
     "BATCH_DISCOUNT",
@@ -24,6 +24,7 @@ __all__ = [
     "MODELS",
     "CitationDelta",
     "Completed",
+    "Effort",
     "FakeLLMProvider",
     "IncompleteStreamError",
     "LLMConfigurationError",

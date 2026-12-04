@@ -22,7 +22,7 @@ from app.modules.guardrails import (
     check_question,
     load_runtime_settings,
 )
-from app.modules.llm import LLMProvider
+from app.modules.llm import Effort, LLMProvider
 from app.modules.privacy import mask_personal_data
 from app.modules.telemetry import RequestOrigin, record_llm_request
 
@@ -54,13 +54,15 @@ async def ask(
     *,
     request_id: uuid.UUID | None = None,
     origin: RequestOrigin = RequestOrigin.CHAT,
+    effort: Effort | None = None,
 ) -> AsyncGenerator[AnswerEvent]:
     """Answer `question` with every guardrail applied and the call recorded.
 
     Order: settings → kill switch and length (cheap, before retrieval) → retrieval → budget
     (needs the built request) → model. Whatever happens, one llm_requests row is written,
     including rejections, so the admin panel can count them. `request_id` becomes that row's
-    public id (see record_llm_request); `origin` says who asked (a visitor or an eval run).
+    public id (see record_llm_request); `origin` says who asked (a visitor or an eval run);
+    `effort` overrides the model's own effort (evals compare them; the chat never sets it).
     """
     # Strip once, here: everything after sees the same question, and padding can't slip a
     # huge input past the length check
@@ -82,6 +84,7 @@ async def ask(
                 owner_name=deps.owner_name,
                 owner_rules=deps.owner_rules,
                 model=settings.model,
+                effort=effort,
             )
             await check_budget(session, prepared.request, settings, now=deps.now())
         # The session is closed here; from now on only the model is involved
