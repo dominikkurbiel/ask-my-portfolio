@@ -2,6 +2,7 @@
 
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator, Sequence
 from decimal import Decimal
 
@@ -188,6 +189,22 @@ async def test_done_becomes_a_done_event_with_the_sources_and_stop_reason() -> N
             },
         )
     ]
+
+
+async def test_done_carries_the_request_id_when_one_is_given() -> None:
+    request_id = uuid.uuid4()
+
+    chunks = [chunk async for chunk in to_sse(stream([DONE]), request_id=request_id)]
+
+    ((name, data),) = parse(chunks)
+    assert name == "done"
+    assert data["request_id"] == str(request_id)
+
+
+async def test_done_has_no_request_id_when_none_is_given() -> None:
+    ((_, data),) = await events_of([DONE])
+
+    assert "request_id" not in data
 
 
 async def test_done_without_sources_sends_an_empty_list() -> None:

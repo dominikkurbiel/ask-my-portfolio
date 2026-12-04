@@ -1,5 +1,6 @@
 """POST /api/chat: the visitor's question in, the answer out as a stream of Server-Sent Events."""
 
+import uuid
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Annotated
@@ -44,6 +45,9 @@ async def _stream(question: str, deps: AssistantDependencies | None) -> AsyncGen
         return
     # aclosing: when the visitor disconnects, the server cancels this stream and everything
     # upstream (telemetry, the model call) is closed at once
-    async with aclosing(to_sse(ask(question, deps))) as events:
+    # One id for the stream, its llm_requests row and any feedback on the answer
+    request_id = uuid.uuid4()
+    answer = ask(question, deps, request_id=request_id)
+    async with aclosing(to_sse(answer, request_id=request_id)) as events:
         async for event in events:
             yield event

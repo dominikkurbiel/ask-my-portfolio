@@ -227,7 +227,10 @@ async def test_text_events_arrive_in_order_and_the_stream_ends_with_done(
 
     events = parse_sse(response.text)
     assert texts_of(events) == ["Tak, zbudowała ", "usługę płatności."]
-    assert events[-1] == ("done", {"sources": [], "stop_reason": "end_turn"})
+    name, done = events[-1]
+    assert name == "done"
+    assert done["sources"] == []
+    assert done["stop_reason"] == "end_turn"
     assert [name for name, _ in events] == ["text", "text", "done"]
 
 
@@ -273,7 +276,46 @@ async def test_a_citation_is_streamed_and_listed_in_done(
     cited = {"document_path": "cv.md", "heading_path": ["Jane Doe", "Experience"]}
     events = parse_sse(response.text)
     assert ("citation", {"source": cited, "cited_text": "billing service"}) in events
-    assert events[-1] == ("done", {"sources": [cited], "stop_reason": "end_turn"})
+    name, done = events[-1]
+    assert name == "done"
+    assert done["sources"] == [cited]
+
+
+# The request id: how the browser refers to an answer (feedback)
+
+
+async def test_done_carries_the_public_id_of_the_recorded_row(
+    database_url: str, marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    async with client_for(settings(database_url), llm=FakeLLMProvider(FINISHED)) as client:
+        response = await client.post("/api/chat", json={"question": question_with(marker)})
+
+    name, done = parse_sse(response.text)[-1]
+    (row,) = await rows_for(marker, sessionmaker)
+    assert name == "done"
+    assert done["request_id"] == str(row.public_id)
+
+
+async def test_every_answer_gets_its_own_request_id(database_url: str, marker: str) -> None:
+    async with client_for(settings(database_url), llm=FakeLLMProvider(FINISHED)) as client:
+        first = await client.post("/api/chat", json={"question": question_with(marker)})
+        second = await client.post("/api/chat", json={"question": question_with(marker)})
+
+    ids = {parse_sse(response.text)[-1][1]["request_id"] for response in (first, second)}
+    assert len(ids) == 2
+
+
+async def test_the_request_id_is_random_not_the_row_number(
+    database_url: str, marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    # Sequential ids would let a visitor rate other visitors' answers by counting
+    async with client_for(settings(database_url), llm=FakeLLMProvider(FINISHED)) as client:
+        response = await client.post("/api/chat", json={"question": question_with(marker)})
+
+    request_id = parse_sse(response.text)[-1][1]["request_id"]
+    (row,) = await rows_for(marker, sessionmaker)
+    assert uuid.UUID(str(request_id)).version == 4
+    assert request_id != str(row.id)
 
 
 # Invalid requests: rejected before any streaming

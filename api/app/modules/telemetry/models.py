@@ -1,11 +1,12 @@
 """The table owned by the telemetry module: one row per question asked."""
 
+import uuid
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import DateTime, Numeric, String, Text, func
+from sqlalchemy import DateTime, Numeric, String, Text, Uuid, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +29,11 @@ class LLMRequestRecord(Base):
     __tablename__ = "llm_requests"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # The id the browser gets (in the "done" event) to refer to this answer, e.g. for feedback.
+    # Random, unlike `id`: a visitor can't guess the ids of other visitors' answers.
+    public_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, unique=True, server_default=func.gen_random_uuid()
+    )
     # Indexed: the daily budget sums today's costs
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True

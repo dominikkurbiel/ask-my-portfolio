@@ -4,6 +4,7 @@ Every interface (the CLI now, the HTTP endpoint later) calls this, never answer(
 path can reach the paid model without the guardrails or without being recorded.
 """
 
+import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -42,12 +43,15 @@ class AssistantDependencies:
     now: Callable[[], datetime] = _utc_now
 
 
-async def ask(question: str, deps: AssistantDependencies) -> AsyncGenerator[AnswerEvent]:
+async def ask(
+    question: str, deps: AssistantDependencies, *, request_id: uuid.UUID | None = None
+) -> AsyncGenerator[AnswerEvent]:
     """Answer `question` with every guardrail applied and the call recorded.
 
     Order: settings → kill switch and length (cheap, before retrieval) → retrieval → budget
     (needs the built request) → model. Whatever happens, one llm_requests row is written,
-    including rejections, so the admin panel can count them.
+    including rejections, so the admin panel can count them. `request_id` becomes that row's
+    public id (see record_llm_request).
     """
     # Strip once, here: everything after sees the same question, and padding can't slip a
     # huge input past the length check
@@ -83,6 +87,7 @@ async def ask(question: str, deps: AssistantDependencies) -> AsyncGenerator[Answ
         model=settings.model,
         sessionmaker=deps.sessionmaker,
         rejected=(GuardrailError,),
+        request_id=request_id,
     )
     # aclosing: if our consumer stops early, everything upstream is closed now (the recorder
     # writes its row, the model stream and its HTTP response are closed), not by the GC later

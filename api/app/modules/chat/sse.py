@@ -6,6 +6,7 @@ and the list of sources. Costs, token counts, chunk ids and retrieval scores sta
 
 import json
 import logging
+import uuid
 from collections.abc import AsyncGenerator, AsyncIterable
 from typing import assert_never
 
@@ -33,8 +34,13 @@ def format_sse(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {payload}\n\n"
 
 
-async def to_sse(events: AsyncIterable[AnswerEvent]) -> AsyncGenerator[str]:
-    """The answer as SSE events; a failure becomes one final "error" event with a code only."""
+async def to_sse(
+    events: AsyncIterable[AnswerEvent], *, request_id: uuid.UUID | None = None
+) -> AsyncGenerator[str]:
+    """The answer as SSE events; a failure becomes one final "error" event with a code only.
+
+    `request_id` goes out with "done", so the browser can refer to the answer (feedback).
+    """
     try:
         async for event in events:
             match event:
@@ -48,13 +54,13 @@ async def to_sse(events: AsyncIterable[AnswerEvent]) -> AsyncGenerator[str]:
                         {"source": _source(event.source), "cited_text": event.cited_text},
                     )
                 case AnswerDone():
-                    yield format_sse(
-                        "done",
-                        {
-                            "sources": [_source(source) for source in event.sources],
-                            "stop_reason": event.stop_reason,
-                        },
-                    )
+                    done: dict[str, object] = {
+                        "sources": [_source(source) for source in event.sources],
+                        "stop_reason": event.stop_reason,
+                    }
+                    if request_id is not None:
+                        done["request_id"] = str(request_id)
+                    yield format_sse("done", done)
                 case _:
                     assert_never(event)
     except GuardrailError as error:

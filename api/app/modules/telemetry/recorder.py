@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+import uuid
 from collections.abc import AsyncGenerator, AsyncIterable, Callable
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
@@ -37,12 +38,15 @@ async def record_llm_request(
     sessionmaker: async_sessionmaker[AsyncSession],
     clock: Callable[[], float] = time.perf_counter,
     rejected: tuple[type[BaseException], ...] = (),
+    request_id: uuid.UUID | None = None,
 ) -> AsyncGenerator[AnswerEvent]:
     """Pass `events` through unchanged; when the stream ends, fails or is abandoned, save a row.
 
     A decorator around the answer stream: the answer logic knows nothing about logging.
     `rejected`: exception types that mean "stopped on purpose" (the guardrails), stored as
     status "rejected" rather than "error". Passed in, so telemetry doesn't import guardrails.
+    `request_id`: stored as the row's public id, so the caller can refer to the answer later
+    (a random one when not given).
     """
     started_at = clock()
     first_text_at: float | None = None
@@ -103,6 +107,7 @@ async def record_llm_request(
             await events.aclose()
         ended_at = clock()
         record = _record(
+            public_id=request_id or uuid.uuid4(),
             question=question,
             model=model,
             status=status,
@@ -135,6 +140,7 @@ async def record_llm_request(
 
 def _record(
     *,
+    public_id: uuid.UUID,
     question: str,
     model: str,
     status: RequestStatus,
@@ -149,6 +155,7 @@ def _record(
     # Token counts exist only for a finished answer
     usage = done.usage if done is not None else Usage(input_tokens=0, output_tokens=0)
     return LLMRequestRecord(
+        public_id=public_id,
         # Masked here, the one place every row passes through: contact data a visitor typed
         # (or the model repeated) never reaches the database. The joined answer is masked, so
         # an e-mail split across two streamed chunks is still found.
