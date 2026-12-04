@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings, get_settings
 from app.db import create_engine
-from app.modules import chat, health, retrieval
+from app.modules import chat, feedback, health, retrieval
 from app.modules.answering import load_owner_rules
 from app.modules.assistant import AssistantDependencies
 from app.modules.embeddings import Embedder, create_embedder
@@ -87,6 +87,7 @@ def create_app(
     api = APIRouter(prefix="/api")
     api.include_router(health.router)
     api.include_router(chat.router)
+    api.include_router(feedback.router)
     # Opt-in, so a forgotten or wrong ENVIRONMENT never exposes it in production
     if settings.environment in ("development", "test"):
         api.include_router(retrieval.debug_router)

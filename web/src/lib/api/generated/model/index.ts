@@ -6,8 +6,10 @@
  */
 
 export * from "./chatRequest";
+export * from "./feedbackRequest";
 export * from "./healthResponse";
 export * from "./hTTPValidationError";
+export * from "./rating";
 export * from "./readinessResponse";
 export * from "./readinessResponseStatus";
 export * from "./validationError";

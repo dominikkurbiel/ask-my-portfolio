@@ -15,6 +15,24 @@
         "title": "ChatRequest",
         "type": "object"
       },
+      "FeedbackRequest": {
+        "properties": {
+          "rating": {
+            "$ref": "#/components/schemas/Rating"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "rating"
+        ],
+        "title": "FeedbackRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -46,6 +64,14 @@
         ],
         "title": "HealthResponse",
         "type": "object"
+      },
+      "Rating": {
+        "enum": [
+          "up",
+          "down"
+        ],
+        "title": "Rating",
+        "type": "string"
       },
       "ReadinessResponse": {
         "properties": {
@@ -156,6 +182,43 @@
         "summary": "Ask the assistant (answer streamed as Server-Sent Events)",
         "tags": [
           "chat"
+        ]
+      }
+    },
+    "/api/feedback": {
+      "post": {
+        "operationId": "sendFeedback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No answer with this id that can be rated"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rate an answer (sending again replaces the rating)",
+        "tags": [
+          "feedback"
         ]
       }
     },
