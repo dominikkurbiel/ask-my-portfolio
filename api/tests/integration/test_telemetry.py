@@ -348,14 +348,38 @@ async def test_row_stores_the_retrieved_chunks_with_scores_in_order(
             "document_path": "cv.md",
             "heading_path": ["Jane Doe", "Skills"],
             "score": 0.75,
+            "pinned": False,
         },
         {
             "chunk_id": 12,
             "document_path": "cv.md",
             "heading_path": ["Jane Doe", "Doświadczenie"],
             "score": 0.5,
+            "pinned": False,
         },
     ]
+
+
+async def test_row_marks_pinned_retrieved_chunks(
+    question: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    profile = SearchResult(
+        chunk_id=10,
+        source="content",
+        document_path="cv.md",
+        heading_path=("Jane Doe", "Profil"),
+        content="Inżynierka z ośmioletnim doświadczeniem.",
+        score=0.05,
+        pinned=True,
+    )
+    steps: list[Step] = [started(retrieved=(profile, SKILLS)), AnswerText("Tak."), done()]
+
+    await record(steps, question=question, sessionmaker=sessionmaker)
+
+    assert [
+        (item["chunk_id"], item["pinned"])
+        for item in (await row_for(question, sessionmaker)).retrieved
+    ] == [(10, True), (11, False)]
 
 
 async def test_retrieved_is_empty_when_nothing_was_retrieved(

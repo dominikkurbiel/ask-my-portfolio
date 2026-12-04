@@ -709,3 +709,129 @@ async def test_identical_files_with_same_max_chars_stay_unchanged(
         added=0, updated=0, unchanged=2, removed=0, chunks_embedded=0, chunks_reused=0
     )
     assert embedder.calls == []
+
+
+# Pinned sections (<!-- pin -->)
+
+PROFILE = (
+    "# Jan Kowalski\n\n## Profil\n\nInżynier z 8 latami doświadczenia.\n\n## Skills\n\nPython.\n"
+)
+PINNED_PROFILE = (
+    "# Jan Kowalski\n\n## Profil\n<!-- pin -->\n\nInżynier z 8 latami doświadczenia.\n\n"
+    "## Skills\n\nPython.\n"
+)
+
+
+def pinned_by_heading(stored: list[ChunkRecord]) -> list[tuple[tuple[str, ...], bool]]:
+    return [(tuple(chunk.heading_path), chunk.pinned) for chunk in stored]
+
+
+async def test_new_file_stores_the_pinned_flag_of_each_chunk(session: AsyncSession) -> None:
+    await index_documents(
+        session, SpyEmbedder(), source=SOURCE, files=files(**{"cv.md": PINNED_PROFILE})
+    )
+
+    stored = await chunks_of(session, (await document(session, "cv.md")).id)
+    assert pinned_by_heading(stored) == [
+        (("Jan Kowalski", "Profil"), True),
+        (("Jan Kowalski", "Skills"), False),
+    ]
+
+
+async def test_file_without_markers_stores_no_pinned_chunks(session: AsyncSession) -> None:
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=files(**{"cv.md": CV}))
+
+    stored = await chunks_of(session, (await document(session, "cv.md")).id)
+    assert stored
+    assert not any(chunk.pinned for chunk in stored)
+
+
+async def test_every_piece_of_a_split_pinned_section_is_stored_as_pinned(
+    session: AsyncSession,
+) -> None:
+    pinned_long = LONG_SECTION.replace("\n\n", "\n<!-- pin -->\n\n", 1)
+
+    await index_documents(
+        session, SpyEmbedder(), source=SOURCE, files=files(**{"long.md": pinned_long}), max_chars=60
+    )
+
+    stored = await chunks_of(session, (await document(session, "long.md")).id)
+    assert len(stored) > 1
+    assert all(chunk.pinned for chunk in stored)
+
+
+async def test_adding_a_pin_marker_pins_the_chunk_on_the_next_run(session: AsyncSession) -> None:
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=files(**{"cv.md": PROFILE}))
+
+    await index_documents(
+        session, SpyEmbedder(), source=SOURCE, files=files(**{"cv.md": PINNED_PROFILE})
+    )
+
+    stored = await chunks_of(session, (await document(session, "cv.md")).id)
+    assert pinned_by_heading(stored) == [
+        (("Jan Kowalski", "Profil"), True),
+        (("Jan Kowalski", "Skills"), False),
+    ]
+
+
+async def test_adding_a_pin_marker_reuses_every_embedding(session: AsyncSession) -> None:
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=files(**{"cv.md": PROFILE}))
+    embedder = SpyEmbedder()
+
+    report = await index_documents(
+        session, embedder, source=SOURCE, files=files(**{"cv.md": PINNED_PROFILE})
+    )
+
+    assert embedder.embedded_texts == []
+    assert report == IndexReport(
+        added=0, updated=1, unchanged=0, removed=0, chunks_embedded=0, chunks_reused=2
+    )
+
+
+async def test_adding_a_pin_marker_keeps_the_stored_embedding(session: AsyncSession) -> None:
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=files(**{"cv.md": PROFILE}))
+    before = [
+        (chunk.content_hash, [float(x) for x in chunk.embedding])
+        for chunk in await chunks_of(session, (await document(session, "cv.md")).id)
+    ]
+
+    await index_documents(
+        session, SpyEmbedder(), source=SOURCE, files=files(**{"cv.md": PINNED_PROFILE})
+    )
+
+    after = [
+        (chunk.content_hash, [float(x) for x in chunk.embedding])
+        for chunk in await chunks_of(session, (await document(session, "cv.md")).id)
+    ]
+    assert after == before
+
+
+async def test_removing_the_pin_marker_unpins_the_chunk(session: AsyncSession) -> None:
+    await index_documents(
+        session, SpyEmbedder(), source=SOURCE, files=files(**{"cv.md": PINNED_PROFILE})
+    )
+    embedder = SpyEmbedder()
+
+    report = await index_documents(
+        session, embedder, source=SOURCE, files=files(**{"cv.md": PROFILE})
+    )
+
+    stored = await chunks_of(session, (await document(session, "cv.md")).id)
+    assert not any(chunk.pinned for chunk in stored)
+    assert embedder.embedded_texts == []
+    assert report.chunks_reused == 2
+
+
+async def test_sample_content_pins_only_the_profile_section(session: AsyncSession) -> None:
+    sample = load_markdown_files(REPO_ROOT / "content.example")
+
+    await index_documents(session, SpyEmbedder(), source=SOURCE, files=sample)
+
+    pinned = [
+        (doc.path, tuple(chunk.heading_path))
+        for doc in await documents(session)
+        for chunk in await chunks_of(session, doc.id)
+        if chunk.pinned
+    ]
+    assert pinned
+    assert {(path, heading_path[-1]) for path, heading_path in pinned} == {("cv.md", "Profile")}

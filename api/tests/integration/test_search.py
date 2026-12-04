@@ -9,6 +9,7 @@ from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import REPO_ROOT
+from app.modules import retrieval
 from app.modules.embeddings import FakeEmbedder, Vector
 from app.modules.ingestion import (
     EMBEDDING_DIMENSIONS,
@@ -514,3 +515,334 @@ async def test_sample_content_question_about_payments_finds_the_billing_service(
     assert results[0].document_path == "cv.md"
     assert results[0].heading_path[-1] == "Billing service"
     assert "retries failed payments" in results[0].content
+
+
+# Pinned chunks (sections marked <!-- pin -->): always included on request
+
+
+async def pin(session: AsyncSession, *records: ChunkRecord) -> None:
+    """Mark stored chunks as pinned, as indexing does for sections with a pin marker."""
+    await session.execute(
+        update(ChunkRecord)
+        .where(ChunkRecord.id.in_([record.id for record in records]))
+        .values(pinned=True)
+    )
+
+
+def summary(results: Sequence[SearchResult]) -> list[tuple[str, bool]]:
+    return [(result.content, result.pinned) for result in results]
+
+
+async def test_search_result_is_not_pinned_by_default() -> None:
+    result = SearchResult(
+        chunk_id=1,
+        source="content",
+        document_path="cv.md",
+        heading_path=("CV",),
+        content="x",
+        score=0.5,
+    )
+
+    assert result.pinned is False
+
+
+async def test_at_most_three_pinned_chunks_are_included() -> None:
+    assert retrieval.MAX_PINNED_CHUNKS == 3
+
+
+async def test_default_search_ranks_pinned_chunks_like_any_other_chunk(
+    session: AsyncSession,
+) -> None:
+    profile, *_ = await add_document(
+        session,
+        chunks=[
+            ("profile", at_similarity(0.1)),
+            ("best", at_similarity(0.9)),
+            ("middle", at_similarity(0.5)),
+        ],
+    )
+    await pin(session, profile)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, limit=2)
+
+    assert summary(results) == [("best", False), ("middle", False)]
+
+
+async def test_default_search_reports_every_result_as_not_pinned(session: AsyncSession) -> None:
+    profile, *_ = await add_document(
+        session, chunks=[("profile", at_similarity(0.9)), ("other", at_similarity(0.5))]
+    )
+    await pin(session, profile)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY)
+
+    assert summary(results) == [("profile", False), ("other", False)]
+
+
+async def test_include_pinned_puts_pinned_chunks_before_the_search_results(
+    session: AsyncSession,
+) -> None:
+    profile, *_ = await add_document(
+        session,
+        chunks=[
+            ("profile", at_similarity(0.1)),
+            ("best", at_similarity(0.9)),
+            ("middle", at_similarity(0.5)),
+        ],
+    )
+    await pin(session, profile)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert summary(results) == [("profile", True), ("best", False), ("middle", False)]
+
+
+async def test_pinned_chunks_do_not_use_up_the_limit(session: AsyncSession) -> None:
+    profile, *_ = await add_document(
+        session,
+        chunks=[
+            ("profile", at_similarity(0.1)),
+            ("best", at_similarity(0.9)),
+            ("middle", at_similarity(0.5)),
+            ("worst", at_similarity(0.3)),
+        ],
+    )
+    await pin(session, profile)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, limit=2, include_pinned=True)
+
+    assert summary(results) == [("profile", True), ("best", False), ("middle", False)]
+
+
+async def test_pinned_chunk_among_the_best_matches_appears_once_as_pinned(
+    session: AsyncSession,
+) -> None:
+    _, profile, *_ = await add_document(
+        session,
+        chunks=[
+            ("middle", at_similarity(0.5)),
+            ("profile", at_similarity(0.95)),
+            ("best", at_similarity(0.9)),
+            ("worst", at_similarity(0.3)),
+        ],
+    )
+    await pin(session, profile)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, limit=2, include_pinned=True)
+
+    assert summary(results) == [("profile", True), ("best", False), ("middle", False)]
+
+
+async def test_pinned_chunk_carries_its_real_score(session: AsyncSession) -> None:
+    profile, *_ = await add_document(
+        session, chunks=[("profile", at_similarity(0.2)), ("best", at_similarity(0.9))]
+    )
+    await pin(session, profile)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert results[0].content == "profile"
+    assert results[0].score == pytest.approx(0.2, abs=1e-5)
+
+
+async def test_pinned_result_carries_chunk_and_document_details(session: AsyncSession) -> None:
+    (record,) = await add_document(
+        session,
+        source="content",
+        path="życiorys.md",
+        heading_path=("Życiorys", "Podsumowanie"),
+        chunks=[("Inżynier z Łodzi, 8 lat doświadczenia.", at_similarity(0.4))],
+    )
+    await pin(session, record)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert results == [
+        SearchResult(
+            chunk_id=record.id,
+            source="content",
+            document_path="życiorys.md",
+            heading_path=("Życiorys", "Podsumowanie"),
+            content="Inżynier z Łodzi, 8 lat doświadczenia.",
+            score=pytest.approx(0.4, abs=1e-5),  # pyright: ignore[reportArgumentType]
+            pinned=True,
+        )
+    ]
+
+
+async def test_pinned_chunks_come_in_document_order_not_by_score(session: AsyncSession) -> None:
+    # b.md is stored first (lower ids), but a.md comes first in document order
+    b_first, b_second = await add_document(
+        session,
+        path="b.md",
+        chunks=[("b0", at_similarity(0.9)), ("b1", at_similarity(0.95))],
+    )
+    (a_only,) = await add_document(session, path="a.md", chunks=[("a0", at_similarity(0.1))])
+    await pin(session, b_second, b_first, a_only)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert summary(results) == [("a0", True), ("b0", True), ("b1", True)]
+
+
+async def test_pinned_chunks_within_a_document_follow_their_position(
+    session: AsyncSession,
+) -> None:
+    records = await add_document(
+        session,
+        chunks=[
+            ("first", at_similarity(0.1)),
+            ("second", at_similarity(0.9)),
+            ("third", at_similarity(0.5)),
+        ],
+    )
+    # An update moves the first row to the end of the table: order must come from positions
+    await session.execute(
+        update(ChunkRecord).where(ChunkRecord.id == records[0].id).values(content="first")
+    )
+    await pin(session, *records)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert summary(results) == [("first", True), ("second", True), ("third", True)]
+
+
+async def test_only_the_first_max_pinned_chunks_in_document_order_are_included(
+    session: AsyncSession,
+) -> None:
+    pinned = await add_document(
+        session,
+        path="a.md",
+        chunks=[(f"pinned {i}", at_similarity(0.1 + i / 100)) for i in range(5)],
+    )
+    await add_document(session, path="b.md", chunks=[("best", at_similarity(0.9))])
+    await pin(session, *pinned)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, limit=1, include_pinned=True)
+
+    assert summary(results) == [
+        ("pinned 0", True),
+        ("pinned 1", True),
+        ("pinned 2", True),
+        ("best", False),
+    ]
+    assert len([result for result in results if result.pinned]) == retrieval.MAX_PINNED_CHUNKS
+
+
+async def test_pinned_chunks_of_another_embedding_model_are_ignored(
+    session: AsyncSession,
+) -> None:
+    (old,) = await add_document(
+        session,
+        path="old.md",
+        embedding_model="another-model",
+        chunks=[("old profile", at_similarity(0.9))],
+    )
+    await add_document(session, path="cv.md", chunks=[("current", at_similarity(0.3))])
+    await pin(session, old)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert summary(results) == [("current", False)]
+
+
+async def test_pinned_chunks_of_another_model_do_not_use_up_the_pinned_maximum(
+    session: AsyncSession,
+) -> None:
+    old = await add_document(
+        session,
+        path="a-old.md",
+        embedding_model="another-model",
+        chunks=[(f"old {i}", at_similarity(0.5)) for i in range(3)],
+    )
+    (current,) = await add_document(
+        session, path="b-current.md", chunks=[("current profile", at_similarity(0.2))]
+    )
+    await pin(session, *old, current)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert summary(results) == [("current profile", True)]
+
+
+async def test_min_score_does_not_filter_out_pinned_chunks(session: AsyncSession) -> None:
+    profile, *_ = await add_document(
+        session,
+        chunks=[
+            ("profile", at_similarity(0.1)),
+            ("high", at_similarity(0.9)),
+            ("low", at_similarity(0.3)),
+        ],
+    )
+    await pin(session, profile)
+
+    results = await search_chunks(
+        session, StubEmbedder(), QUERY, min_score=0.5, include_pinned=True
+    )
+
+    assert summary(results) == [("profile", True), ("high", False)]
+
+
+async def test_include_pinned_without_pinned_chunks_is_the_usual_search(
+    session: AsyncSession,
+) -> None:
+    await add_document(
+        session,
+        chunks=[(f"chunk {i}", at_similarity(i / 10)) for i in range(1, 8)],
+    )
+    usual = await search_chunks(session, StubEmbedder(), QUERY, limit=3)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, limit=3, include_pinned=True)
+
+    assert results == usual
+
+
+async def test_only_pinned_chunks_stored_returns_just_the_pinned_ones(
+    session: AsyncSession,
+) -> None:
+    records = await add_document(
+        session, chunks=[("one", at_similarity(0.4)), ("two", at_similarity(0.6))]
+    )
+    await pin(session, *records)
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, include_pinned=True)
+
+    assert summary(results) == [("one", True), ("two", True)]
+
+
+async def test_include_pinned_still_rejects_a_blank_query(session: AsyncSession) -> None:
+    embedder = StubEmbedder()
+
+    with pytest.raises(ValueError):
+        await search_chunks(session, embedder, "   ", include_pinned=True)
+
+    assert embedder.query_calls == []
+
+
+async def test_include_pinned_embeds_the_query_only_once(session: AsyncSession) -> None:
+    profile, *_ = await add_document(
+        session, chunks=[("profile", at_similarity(0.1)), ("best", at_similarity(0.9))]
+    )
+    await pin(session, profile)
+    embedder = StubEmbedder()
+
+    await search_chunks(session, embedder, QUERY, include_pinned=True)
+
+    assert embedder.query_calls == [QUERY]
+
+
+async def test_sample_content_profile_is_included_for_an_unrelated_question(
+    session: AsyncSession,
+) -> None:
+    embedder = FakeEmbedder(dimensions=EMBEDDING_DIMENSIONS)
+    files = load_markdown_files(REPO_ROOT / "content.example")
+    await index_documents(session, embedder, source="content", files=files)
+
+    results = await search_chunks(
+        session, embedder, "invoices retries failed payments", limit=1, include_pinned=True
+    )
+
+    assert [(r.heading_path[-1], r.pinned) for r in results] == [
+        ("Profile", True),
+        ("Billing service", False),
+    ]

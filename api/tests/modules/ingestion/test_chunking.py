@@ -1,3 +1,5 @@
+import pytest
+
 from app.config import REPO_ROOT
 from app.modules.ingestion import Chunk, chunk_markdown, chunking_fingerprint
 
@@ -426,3 +428,271 @@ def test_chunking_fingerprint_is_a_readable_string_containing_max_chars() -> Non
     assert isinstance(fingerprint, str)
     assert fingerprint.strip()
     assert "1234" in fingerprint
+
+
+def test_chunking_fingerprint_names_the_current_chunker_version() -> None:
+    assert chunking_fingerprint(1500) == "markdown-v2/max-1500"
+
+
+# Pinned sections (<!-- pin -->): always sent to the model, whatever the question
+
+
+def pinned_paths(chunks: list[Chunk]) -> list[tuple[str, ...]]:
+    return [chunk.heading_path for chunk in chunks if chunk.pinned]
+
+
+def test_chunk_is_not_pinned_by_default() -> None:
+    chunk = Chunk(("Profile",), "Engineer.")
+
+    assert chunk.pinned is False
+
+
+def test_chunk_can_be_created_as_pinned() -> None:
+    chunk = Chunk(("Profile",), "Engineer.", pinned=True)
+
+    assert chunk.pinned is True
+
+
+def test_sections_without_a_marker_are_not_pinned() -> None:
+    markdown = "# CV\n\n## Profile\n\nEngineer.\n\n## Skills\n\nPython.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks
+    assert not any(chunk.pinned for chunk in chunks)
+
+
+def test_pin_marker_pins_its_section() -> None:
+    markdown = "# CV\n\n## Profile\n\n<!-- pin -->\n\nEngineer with 8 years of experience.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks == [Chunk(("CV", "Profile"), "Engineer with 8 years of experience.", pinned=True)]
+
+
+def test_pin_marker_pins_only_its_own_section() -> None:
+    markdown = (
+        "# CV\n\nIntro.\n\n"
+        "## Profile\n\n<!-- pin -->\nEngineer.\n\n"
+        "## Skills\n\nPython.\n\n"
+        "## Languages\n\nPolish.\n"
+    )
+
+    chunks = chunk_markdown(markdown)
+
+    assert [(chunk.heading_path, chunk.pinned) for chunk in chunks] == [
+        (("CV",), False),
+        (("CV", "Profile"), True),
+        (("CV", "Skills"), False),
+        (("CV", "Languages"), False),
+    ]
+
+
+def test_pin_marker_at_the_end_of_a_section_pins_it() -> None:
+    markdown = "## Profile\n\nEngineer.\n\nLikes testing.\n\n<!-- pin -->\n\n## Skills\n\nPython.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert pinned_paths(chunks) == [("Profile",)]
+
+
+def test_pin_marker_inline_in_a_paragraph_pins_the_section() -> None:
+    markdown = "## Profile\n\nEngineer. <!-- pin --> Likes testing.\n\n## Skills\n\nPython.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert pinned_paths(chunks) == [("Profile",)]
+
+
+def test_pin_marker_in_parent_section_does_not_pin_its_subsections() -> None:
+    markdown = (
+        "## Work experience\n\n<!-- pin -->\nTen years in total.\n\n"
+        "### Acme\n\nBuilt billing.\n\n"
+        "### Bright Studio\n\nBuilt frontends.\n"
+    )
+
+    chunks = chunk_markdown(markdown)
+
+    assert [(chunk.heading_path, chunk.pinned) for chunk in chunks] == [
+        (("Work experience",), True),
+        (("Work experience", "Acme"), False),
+        (("Work experience", "Bright Studio"), False),
+    ]
+
+
+def test_pin_marker_in_subsection_does_not_pin_its_parent() -> None:
+    markdown = "## Work experience\n\nTen years.\n\n### Acme\n\n<!-- pin -->\nBuilt billing.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert [(chunk.heading_path, chunk.pinned) for chunk in chunks] == [
+        (("Work experience",), False),
+        (("Work experience", "Acme"), True),
+    ]
+
+
+def test_pin_marker_before_any_heading_pins_the_preamble() -> None:
+    markdown = "<!-- pin -->\nPreamble.\n\n# Title\n\nBody.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert [(chunk.heading_path, chunk.pinned) for chunk in chunks] == [
+        ((), True),
+        (("Title",), False),
+    ]
+
+
+def test_every_piece_of_a_split_pinned_section_is_pinned() -> None:
+    paragraphs = [f"Paragraph {i} " + "x" * 30 for i in range(6)]
+    body = "\n\n".join(paragraphs)
+    markdown = f"## Profile\n\n<!-- pin -->\n\n{body}\n\n## Skills\n\nPython.\n"
+
+    chunks = chunk_markdown(markdown, max_chars=100)
+
+    profile = [chunk for chunk in chunks if chunk.heading_path == ("Profile",)]
+    assert len(profile) > 1
+    assert all(chunk.pinned for chunk in profile)
+    assert [chunk.pinned for chunk in chunks if chunk.heading_path == ("Skills",)] == [False]
+
+
+@pytest.mark.parametrize(
+    "marker",
+    ["<!-- pin -->", "<!--pin-->", "<!-- PIN -->", "<!--  pin  -->", "<!-- Pin -->"],
+)
+def test_pin_marker_spelling_is_tolerant(marker: str) -> None:
+    markdown = f"## Profile\n\n{marker}\nEngineer.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert [chunk.pinned for chunk in chunks] == [True]
+
+
+def test_multiline_pin_marker_with_surrounding_whitespace_pins() -> None:
+    markdown = "## Profile\n\n<!--\n  pin\n-->\nEngineer.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert [chunk.pinned for chunk in chunks] == [True]
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "<!-- note -->",
+        "<!-- pinned later? -->",
+        "<!-- pin this later -->",
+        "<!-- unpin -->",
+        "<!-- spin -->",
+        "<!---->",
+    ],
+)
+def test_other_comments_do_not_pin(comment: str) -> None:
+    markdown = f"## Profile\n\n{comment}\nEngineer.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert [chunk.pinned for chunk in chunks] == [False]
+
+
+def test_word_pin_in_plain_text_does_not_pin() -> None:
+    markdown = "## Profile\n\npin -- or <pin> -- are just words here.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert [chunk.pinned for chunk in chunks] == [False]
+
+
+def test_pin_marker_does_not_appear_in_content_or_text() -> None:
+    markdown = "## Profile\n\n<!-- pin -->\nEngineer. <!-- PIN --> Likes testing.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert len(chunks) == 1
+    assert "<!--" not in chunks[0].content
+    assert "pin" not in chunks[0].content.lower()
+    assert "pin" not in chunks[0].text.lower()
+
+
+@pytest.mark.parametrize(
+    "pinned_markdown",
+    [
+        "# CV\n\n## Profile\n\n<!-- pin -->\n\nEngineer.\n\nLikes testing.\n",
+        "# CV\n\n## Profile\n<!-- pin -->\nEngineer.\n\nLikes testing.\n",
+        "# CV\n\n## Profile\n\nEngineer.\n\nLikes testing.\n\n<!-- pin -->\n",
+        "# CV\n\n## Profile\n\nEngineer.\n<!-- pin -->\n\nLikes testing.\n",
+    ],
+)
+def test_pin_marker_does_not_change_content_or_text(pinned_markdown: str) -> None:
+    plain = chunk_markdown("# CV\n\n## Profile\n\nEngineer.\n\nLikes testing.\n")
+
+    pinned = chunk_markdown(pinned_markdown)
+
+    assert [(chunk.heading_path, chunk.content, chunk.text) for chunk in pinned] == [
+        (chunk.heading_path, chunk.content, chunk.text) for chunk in plain
+    ]
+
+
+def test_inline_pin_marker_does_not_change_content() -> None:
+    plain = chunk_markdown("## Profile\n\nEngineer. Likes testing.\n")
+
+    pinned = chunk_markdown("## Profile\n\nEngineer. <!-- pin --> Likes testing.\n")
+
+    assert [chunk.content for chunk in pinned] == [chunk.content for chunk in plain]
+
+
+def test_split_pinned_section_has_the_same_pieces_as_without_the_marker() -> None:
+    body = "\n\n".join(f"Akapit {i}: zażółć gęślą jaźń." for i in range(8))
+    plain = chunk_markdown(f"## Profil\n\n{body}\n", max_chars=80)
+
+    pinned = chunk_markdown(f"## Profil\n\n<!-- pin -->\n\n{body}\n", max_chars=80)
+
+    assert len(plain) > 1
+    assert [(chunk.heading_path, chunk.content) for chunk in pinned] == [
+        (chunk.heading_path, chunk.content) for chunk in plain
+    ]
+    assert all(chunk.pinned for chunk in pinned)
+
+
+def test_section_with_only_the_pin_marker_produces_no_chunk() -> None:
+    markdown = "## Empty\n\n<!-- pin -->\n\n## Full\n\nText.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert [(chunk.heading_path, chunk.pinned) for chunk in chunks] == [(("Full",), False)]
+
+
+def test_pin_marker_inside_a_code_fence_does_not_pin() -> None:
+    markdown = "## Setup\n\n```html\n<!-- pin -->\n<p>Hello</p>\n```\n\n## Usage\n\nRun it.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks
+    assert not any(chunk.pinned for chunk in chunks)
+
+
+def test_pin_marker_after_a_closed_code_fence_pins() -> None:
+    markdown = "## Setup\n\n```bash\nuv sync\n```\n\n<!-- pin -->\n\n## Usage\n\nRun it.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert pinned_paths(chunks) == [("Setup",)]
+
+
+def test_pinned_polish_section_keeps_its_characters() -> None:
+    markdown = "# Życiorys\n\n## Podsumowanie\n\n<!-- pin -->\nZażółć gęślą jaźń — ąćęłńóśźż.\n"
+
+    chunks = chunk_markdown(markdown)
+
+    assert chunks == [
+        Chunk(("Życiorys", "Podsumowanie"), "Zażółć gęślą jaźń — ąćęłńóśźż.", pinned=True)
+    ]
+
+
+def test_sample_cv_pins_exactly_the_profile_section() -> None:
+    chunks = chunk_markdown(SAMPLE_CV.read_text(encoding="utf-8"))
+
+    pinned = [chunk for chunk in chunks if chunk.pinned]
+    assert pinned
+    assert {chunk.heading_path[-1] for chunk in pinned} == {"Profile"}
+    assert [chunk for chunk in chunks if chunk.heading_path[-1:] == ("Profile",)] == pinned
+    assert all("<!--" not in chunk.content for chunk in pinned)

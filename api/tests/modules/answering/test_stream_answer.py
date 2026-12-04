@@ -179,6 +179,31 @@ async def test_done_lists_each_cited_source_once_in_order_of_first_citation() ->
     assert done.sources == (source_of(SKILLS), source_of(EXPERIENCE))
 
 
+def pinned_profile() -> SearchResult:
+    """A chunk sent because its section is pinned, not because it matched the question."""
+    return SearchResult(
+        chunk_id=10,
+        source="content",
+        document_path="cv.md",
+        heading_path=("Jane Doe", "Profil"),
+        content="Inżynierka z ośmioletnim doświadczeniem.",
+        score=0.05,
+        pinned=True,
+    )
+
+
+async def test_citation_of_a_pinned_chunk_becomes_a_source() -> None:
+    profile = pinned_profile()
+    llm = FakeLLMProvider([cite(profile, "osiem lat"), completed()])
+
+    events = await collect(stream_answer(prepared((profile, EXPERIENCE)), llm))
+
+    assert events[1:-1] == [AnswerCitation(source_of(profile), "osiem lat")]
+    done = events[-1]
+    assert isinstance(done, AnswerDone)
+    assert done.sources == (source_of(profile),)
+
+
 async def test_done_carries_the_model_usage_cost_and_stop_reason() -> None:
     llm = FakeLLMProvider([TextDelta("..."), completed(stop_reason="max_tokens")])
 
