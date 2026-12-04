@@ -204,13 +204,63 @@ describe("toChatEvent", () => {
       type: "done",
       sources: [ACME, { documentPath: "about.md", headingPath: [] }],
       stopReason: "end_turn",
+      requestId: null,
     });
   });
 
   it("maps a done event without sources", () => {
     const message = { event: "done", data: '{"sources":[],"stop_reason":"max_tokens"}' };
 
-    expect(toChatEvent(message)).toEqual({ type: "done", sources: [], stopReason: "max_tokens" });
+    expect(toChatEvent(message)).toEqual({
+      type: "done",
+      sources: [],
+      stopReason: "max_tokens",
+      requestId: null,
+    });
+  });
+
+  it("maps the request id of a done event", () => {
+    const message = {
+      event: "done",
+      data: JSON.stringify({
+        sources: [{ document_path: "cv.md", heading_path: ["Experience", "Acme"] }],
+        stop_reason: "end_turn",
+        request_id: "3f2b8c1e-7a4d-4e6f-9b0a-1c2d3e4f5a6b",
+      }),
+    };
+
+    expect(toChatEvent(message)).toEqual({
+      type: "done",
+      sources: [ACME],
+      stopReason: "end_turn",
+      requestId: "3f2b8c1e-7a4d-4e6f-9b0a-1c2d3e4f5a6b",
+    });
+  });
+
+  it("sets the request id to null when a done event has none", () => {
+    const message = { event: "done", data: '{"sources":[],"stop_reason":"end_turn"}' };
+
+    expect(toChatEvent(message)).toMatchObject({ type: "done", requestId: null });
+  });
+
+  it.each<[string, unknown]>([
+    ["a number", 42],
+    ["null", null],
+    ["an object", { id: "3f2b8c1e" }],
+    ["a list", ["3f2b8c1e"]],
+    ["a boolean", true],
+  ])("keeps a done event valid with a null request id when the id is %s", (_, requestId) => {
+    const message = {
+      event: "done",
+      data: JSON.stringify({ sources: [], stop_reason: "end_turn", request_id: requestId }),
+    };
+
+    expect(toChatEvent(message)).toEqual({
+      type: "done",
+      sources: [],
+      stopReason: "end_turn",
+      requestId: null,
+    });
   });
 
   it("maps an error event to its code", () => {
@@ -367,7 +417,7 @@ describe("streamChat", () => {
       { type: "text", text: "Jane Doe works at Acme." },
       { type: "citation", source: ACME, citedText: "Senior engineer at Acme" },
       { type: "text", text: " Zażółć gęślą jaźń 🚀" },
-      { type: "done", sources: [ACME], stopReason: "end_turn" },
+      { type: "done", sources: [ACME], stopReason: "end_turn", requestId: null },
     ]);
   });
 
@@ -390,7 +440,7 @@ describe("streamChat", () => {
     push?.(DONE);
     close?.();
     expect(await collect({ [Symbol.asyncIterator]: () => events })).toEqual([
-      { type: "done", sources: [], stopReason: "end_turn" },
+      { type: "done", sources: [], stopReason: "end_turn", requestId: null },
     ]);
   });
 
@@ -404,7 +454,12 @@ describe("streamChat", () => {
     const events = await collect(streamChat("Hi", { fetch }));
 
     expect(events).toHaveLength(4);
-    expect(events[3]).toEqual({ type: "done", sources: [ACME], stopReason: "end_turn" });
+    expect(events[3]).toEqual({
+      type: "done",
+      sources: [ACME],
+      stopReason: "end_turn",
+      requestId: null,
+    });
   });
 
   it("decodes multi-byte characters split across network chunks", async () => {
@@ -434,12 +489,32 @@ describe("streamChat", () => {
     expect(events).toHaveLength(4);
   });
 
+  it("yields the request id of the done event", async () => {
+    const done = sse("done", {
+      sources: [],
+      stop_reason: "end_turn",
+      request_id: "3f2b8c1e-7a4d-4e6f-9b0a-1c2d3e4f5a6b",
+    });
+    const { fetch } = fakeFetch(() => sseResponse([sse("text", { text: "Jane" }), done]));
+
+    const events = await collect(streamChat("Hi", { fetch }));
+
+    expect(events.at(-1)).toEqual({
+      type: "done",
+      sources: [],
+      stopReason: "end_turn",
+      requestId: "3f2b8c1e-7a4d-4e6f-9b0a-1c2d3e4f5a6b",
+    });
+  });
+
   it("stops after the done event", async () => {
     const { fetch } = fakeFetch(() => sseResponse([DONE, sse("text", { text: "late" })]));
 
     const events = await collect(streamChat("Hi", { fetch }));
 
-    expect(events).toEqual([{ type: "done", sources: [], stopReason: "end_turn" }]);
+    expect(events).toEqual([
+      { type: "done", sources: [], stopReason: "end_turn", requestId: null },
+    ]);
   });
 
   it("finishes after the done event even if the connection stays open", async () => {
@@ -447,7 +522,9 @@ describe("streamChat", () => {
 
     const events = await collect(streamChat("Hi", { fetch }));
 
-    expect(events).toEqual([{ type: "done", sources: [], stopReason: "end_turn" }]);
+    expect(events).toEqual([
+      { type: "done", sources: [], stopReason: "end_turn", requestId: null },
+    ]);
   });
 
   it("stops after an error event", async () => {
@@ -487,7 +564,7 @@ describe("streamChat", () => {
 
     expect(events).toEqual([
       { type: "text", text: "Hi" },
-      { type: "done", sources: [], stopReason: "end_turn" },
+      { type: "done", sources: [], stopReason: "end_turn", requestId: null },
     ]);
   });
 

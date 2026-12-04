@@ -4,8 +4,11 @@ import {
   chatReducer,
   initialChatState,
   isStreaming,
+  type AssistantMessage,
   type ChatAction,
   type ChatState,
+  type Feedback,
+  type Rating,
 } from "./chat-reducer";
 
 const ACME: ChatSource = { documentPath: "cv.md", headingPath: ["Experience", "Acme"] };
@@ -30,8 +33,11 @@ function received(event: ChatEvent): ChatAction {
   return { type: "received", event };
 }
 
-const done = (stopReason = "end_turn", sources: ChatSource[] = []): ChatAction =>
-  received({ type: "done", sources, stopReason });
+const done = (
+  stopReason = "end_turn",
+  sources: ChatSource[] = [],
+  requestId: string | null = null,
+): ChatAction => received({ type: "done", sources, stopReason, requestId });
 
 function lastMessage(state: ChatState) {
   return state.messages[state.messages.length - 1];
@@ -57,6 +63,8 @@ describe("asked", () => {
         citations: [],
         sources: [],
         status: "streaming",
+        requestId: null,
+        feedback: { rating: null, sending: null, failed: false },
       },
     ]);
   });
@@ -148,6 +156,35 @@ describe("received", () => {
 
     expect(lastMessage(state)).toMatchObject({ text: "Jane", sources: [ACME], status: "done" });
     expect(isStreaming(state)).toBe(false);
+  });
+
+  it("stores the request id of the answer on done", () => {
+    const state = run([asked("1"), done("end_turn", [], "3f2b8c1e-7a4d-4e6f-9b0a-1c2d3e4f5a6b")]);
+
+    expect(lastMessage(state)).toMatchObject({
+      status: "done",
+      requestId: "3f2b8c1e-7a4d-4e6f-9b0a-1c2d3e4f5a6b",
+    });
+  });
+
+  it("keeps the request id null when done has none", () => {
+    const state = run([asked("1"), done("end_turn", [], null)]);
+
+    expect(lastMessage(state)).toMatchObject({ status: "done", requestId: null });
+  });
+
+  it("leaves the feedback empty when the answer finishes", () => {
+    const state = run([asked("1"), done("end_turn", [], "req-1")]);
+
+    expect(lastMessage(state)).toMatchObject({
+      feedback: { rating: null, sending: null, failed: false },
+    });
+  });
+
+  it("keeps the request id null when the answer fails", () => {
+    const state = run([asked("1"), received({ type: "error", code: "internal_error" })]);
+
+    expect(lastMessage(state)).toMatchObject({ status: "error", requestId: null });
   });
 
   it.each([
@@ -288,5 +325,280 @@ describe("conversation", () => {
         `Answer ${index + 1}`,
       ]).flat(),
     );
+  });
+});
+
+// --- feedback ---------------------------------------------------------------
+
+const NO_FEEDBACK: Feedback = { rating: null, sending: null, failed: false };
+
+function rated(messageId: string, rating: Rating): ChatAction {
+  return { type: "rated", messageId, rating };
+}
+
+function ratingSaved(messageId: string, rating: Rating): ChatAction {
+  return { type: "ratingSaved", messageId, rating };
+}
+
+function ratingFailed(messageId: string, rating: Rating): ChatAction {
+  return { type: "ratingFailed", messageId, rating };
+}
+
+/** A finished turn whose answer the API gave a request id, so it can be rated. */
+function answered(id: string, stopReason = "end_turn"): ChatAction[] {
+  return [
+    asked(id),
+    received({ type: "text", text: `Answer ${id}` }),
+    done(stopReason, [], `req-${id}`),
+  ];
+}
+
+// For states the reducer can't reach by itself (e.g. a streaming answer that already has an id)
+function stateWith(overrides: Partial<AssistantMessage>): ChatState {
+  return {
+    messages: [
+      { id: "1:question", role: "user", text: "What does Jane Doe do?" },
+      {
+        id: "1:answer",
+        role: "assistant",
+        text: "Jane Doe is an engineer.",
+        citations: [],
+        sources: [],
+        status: "done",
+        requestId: "req-1",
+        feedback: NO_FEEDBACK,
+        ...overrides,
+      },
+    ],
+  };
+}
+
+function feedbackOf(state: ChatState, messageId: string): Feedback | undefined {
+  const message = state.messages.find((candidate) => candidate.id === messageId);
+  return message?.role === "assistant" ? message.feedback : undefined;
+}
+
+describe("rated", () => {
+  it("starts sending the rating of a finished answer", () => {
+    const state = run([...answered("1"), rated("1:answer", "up")]);
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: null, sending: "up", failed: false });
+  });
+
+  it.each([
+    ["end_turn", "done"],
+    ["max_tokens", "truncated"],
+    ["refusal", "refused"],
+  ])("accepts a rating for an answer that ended with %s (%s)", (stopReason) => {
+    const state = run([...answered("1", stopReason), rated("1:answer", "down")]);
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: null, sending: "down", failed: false });
+  });
+
+  it("clears an earlier failure when the visitor tries again", () => {
+    const failed = run([...answered("1"), rated("1:answer", "up"), ratingFailed("1:answer", "up")]);
+
+    const state = chatReducer(failed, rated("1:answer", "up"));
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: null, sending: "up", failed: false });
+  });
+
+  it("keeps the saved rating while a different one is being sent", () => {
+    const saved = run([...answered("1"), rated("1:answer", "up"), ratingSaved("1:answer", "up")]);
+
+    const state = chatReducer(saved, rated("1:answer", "down"));
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: "up", sending: "down", failed: false });
+  });
+
+  it("rates an older answer and leaves every other message untouched", () => {
+    const before = run([...answered("1"), ...answered("2")]);
+
+    const state = chatReducer(before, rated("1:answer", "up"));
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: null, sending: "up", failed: false });
+    expect(state.messages[0]).toBe(before.messages[0]);
+    expect(state.messages[2]).toBe(before.messages[2]);
+    expect(state.messages[3]).toBe(before.messages[3]);
+  });
+
+  it("rates an older answer while a newer one is still streaming", () => {
+    const before = run([...answered("1"), asked("2")]);
+
+    const state = chatReducer(before, rated("1:answer", "down"));
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: null, sending: "down", failed: false });
+    expect(lastMessage(state)).toBe(lastMessage(before));
+    expect(isStreaming(state)).toBe(true);
+  });
+
+  it("changes nothing for a message that doesn't exist", () => {
+    const before = run(answered("1"));
+
+    expect(chatReducer(before, rated("9:answer", "up"))).toBe(before);
+    expect(chatReducer(initialChatState, rated("1:answer", "up"))).toBe(initialChatState);
+  });
+
+  it("changes nothing for a user message", () => {
+    const before = run(answered("1"));
+
+    expect(chatReducer(before, rated("1:question", "up"))).toBe(before);
+  });
+
+  it("changes nothing for an answer without a request id", () => {
+    const before = run([asked("1"), done("end_turn", [], null)]);
+
+    expect(chatReducer(before, rated("1:answer", "up"))).toBe(before);
+  });
+
+  it.each(["streaming", "error", "cancelled"] as const)(
+    "changes nothing for an answer that is %s",
+    (status) => {
+      const before = stateWith({ status });
+
+      expect(chatReducer(before, rated("1:answer", "up"))).toBe(before);
+    },
+  );
+
+  it("changes nothing for the answer that is still streaming", () => {
+    const before = run([asked("1"), received({ type: "text", text: "Jane" })]);
+
+    expect(chatReducer(before, rated("1:answer", "up"))).toBe(before);
+  });
+
+  it.each<[Rating, Rating]>([
+    ["up", "up"],
+    ["up", "down"],
+    ["down", "up"],
+  ])("ignores %s while %s is still being sent", (sending, next) => {
+    const before = stateWith({ feedback: { rating: null, sending, failed: false } });
+
+    expect(chatReducer(before, rated("1:answer", next))).toBe(before);
+  });
+
+  it("ignores the rating that is already saved", () => {
+    const before = stateWith({ feedback: { rating: "up", sending: null, failed: false } });
+
+    expect(chatReducer(before, rated("1:answer", "up"))).toBe(before);
+  });
+
+  it("sends the saved rating again after a later change failed", () => {
+    const before = stateWith({ feedback: { rating: "up", sending: null, failed: true } });
+
+    const state = chatReducer(before, rated("1:answer", "up"));
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: "up", sending: "up", failed: false });
+  });
+});
+
+describe("ratingSaved", () => {
+  it("stores the rating that was being sent", () => {
+    const state = run([...answered("1"), rated("1:answer", "up"), ratingSaved("1:answer", "up")]);
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: "up", sending: null, failed: false });
+  });
+
+  it("changes a saved thumbs up to a thumbs down", () => {
+    const state = run([
+      ...answered("1"),
+      rated("1:answer", "up"),
+      ratingSaved("1:answer", "up"),
+      rated("1:answer", "down"),
+      ratingSaved("1:answer", "down"),
+    ]);
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: "down", sending: null, failed: false });
+  });
+
+  it("ignores a confirmation when nothing is being sent", () => {
+    const before = stateWith({ feedback: { rating: "up", sending: null, failed: false } });
+
+    expect(chatReducer(before, ratingSaved("1:answer", "down"))).toBe(before);
+    expect(chatReducer(before, ratingSaved("1:answer", "up"))).toBe(before);
+  });
+
+  it("ignores a confirmation of a different rating than the one being sent", () => {
+    const before = stateWith({ feedback: { rating: null, sending: "down", failed: false } });
+
+    expect(chatReducer(before, ratingSaved("1:answer", "up"))).toBe(before);
+  });
+
+  it("ignores a confirmation for an unknown message or a user message", () => {
+    const before = stateWith({ feedback: { rating: null, sending: "up", failed: false } });
+
+    expect(chatReducer(before, ratingSaved("9:answer", "up"))).toBe(before);
+    expect(chatReducer(before, ratingSaved("1:question", "up"))).toBe(before);
+  });
+
+  it("changes only the rated answer", () => {
+    const before = run([...answered("1"), ...answered("2"), rated("1:answer", "up")]);
+
+    const state = chatReducer(before, ratingSaved("1:answer", "up"));
+
+    expect(state.messages[0]).toBe(before.messages[0]);
+    expect(state.messages[2]).toBe(before.messages[2]);
+    expect(state.messages[3]).toBe(before.messages[3]);
+  });
+});
+
+describe("ratingFailed", () => {
+  it("marks the rating as failed with nothing saved yet", () => {
+    const state = run([...answered("1"), rated("1:answer", "up"), ratingFailed("1:answer", "up")]);
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: null, sending: null, failed: true });
+  });
+
+  it("keeps the previously saved rating when a change fails", () => {
+    const state = run([
+      ...answered("1"),
+      rated("1:answer", "up"),
+      ratingSaved("1:answer", "up"),
+      rated("1:answer", "down"),
+      ratingFailed("1:answer", "down"),
+    ]);
+
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: "up", sending: null, failed: true });
+  });
+
+  it("ignores a failure when nothing is being sent", () => {
+    const before = stateWith({ feedback: { rating: "up", sending: null, failed: false } });
+
+    expect(chatReducer(before, ratingFailed("1:answer", "up"))).toBe(before);
+  });
+
+  it("ignores a failure of a different rating than the one being sent", () => {
+    const before = stateWith({ feedback: { rating: null, sending: "up", failed: false } });
+
+    expect(chatReducer(before, ratingFailed("1:answer", "down"))).toBe(before);
+  });
+
+  it("ignores a failure for an unknown message or a user message", () => {
+    const before = stateWith({ feedback: { rating: null, sending: "up", failed: false } });
+
+    expect(chatReducer(before, ratingFailed("9:answer", "up"))).toBe(before);
+    expect(chatReducer(before, ratingFailed("1:question", "up"))).toBe(before);
+  });
+});
+
+describe("feedback", () => {
+  it("never mutates the previous state", () => {
+    const before = deepFreeze(run([...answered("1"), ...answered("2")]));
+    const snapshot = structuredClone(before);
+
+    const after = run(
+      [
+        rated("1:answer", "up"),
+        ratingSaved("1:answer", "up"),
+        rated("1:answer", "down"),
+        ratingFailed("1:answer", "down"),
+        rated("2:answer", "down"),
+        ratingSaved("2:answer", "down"),
+      ],
+      before,
+    );
+
+    expect(before).toEqual(snapshot);
+    expect(feedbackOf(after, "1:answer")).toEqual({ rating: "up", sending: null, failed: true });
+    expect(feedbackOf(after, "2:answer")).toEqual({ rating: "down", sending: null, failed: false });
   });
 });

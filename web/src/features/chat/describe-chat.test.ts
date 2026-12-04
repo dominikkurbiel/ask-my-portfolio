@@ -7,11 +7,15 @@ import {
   type AssistantMessage,
   type ChatState,
   type Citation,
+  type Feedback,
 } from "./chat-reducer";
 import {
   MAX_QUESTION_CHARS,
   canAsk,
+  canRate,
   describeAnswer,
+  describeFeedback,
+  displayedRating,
   groupCitations,
   sourceLabel,
   type SourceQuotes,
@@ -27,6 +31,8 @@ function answer(status: AnswerStatus, overrides: Partial<AssistantMessage> = {})
     citations: [],
     sources: [],
     status,
+    requestId: null,
+    feedback: { rating: null, sending: null, failed: false },
     ...overrides,
   };
 }
@@ -42,7 +48,7 @@ function streamingState(): ChatState {
 function finishedState(): ChatState {
   return chatReducer(streamingState(), {
     type: "received",
-    event: { type: "done", sources: [], stopReason: "end_turn" },
+    event: { type: "done", sources: [], stopReason: "end_turn", requestId: null },
   });
 }
 
@@ -418,5 +424,123 @@ describe("groupCitations", () => {
     groupCitations(citations);
 
     expect(citations).toEqual(copy);
+  });
+});
+
+describe("canRate", () => {
+  it.each(["done", "truncated", "refused"] as const)(
+    "allows rating a %s answer with a request id",
+    (status) => {
+      expect(canRate(answer(status, { requestId: "req-1" }))).toBe(true);
+    },
+  );
+
+  it.each(["streaming", "error", "cancelled"] as const)(
+    "does not allow rating a %s answer, even with a request id",
+    (status) => {
+      expect(canRate(answer(status, { requestId: "req-1" }))).toBe(false);
+    },
+  );
+
+  it.each(["done", "truncated", "refused"] as const)(
+    "does not allow rating a %s answer without a request id",
+    (status) => {
+      expect(canRate(answer(status, { requestId: null }))).toBe(false);
+    },
+  );
+
+  it("still allows rating while a rating is being sent or after one failed", () => {
+    const sending = answer("done", {
+      requestId: "req-1",
+      feedback: { rating: null, sending: "up", failed: false },
+    });
+    const failed = answer("done", {
+      requestId: "req-1",
+      feedback: { rating: "up", sending: null, failed: true },
+    });
+
+    expect(canRate(sending)).toBe(true);
+    expect(canRate(failed)).toBe(true);
+  });
+});
+
+describe("displayedRating", () => {
+  function withFeedback(feedback: Feedback): AssistantMessage {
+    return answer("done", { requestId: "req-1", feedback });
+  }
+
+  it("shows no rating when nothing was rated", () => {
+    expect(
+      displayedRating(withFeedback({ rating: null, sending: null, failed: false })),
+    ).toBeNull();
+  });
+
+  it("shows the saved rating", () => {
+    expect(displayedRating(withFeedback({ rating: "down", sending: null, failed: false }))).toBe(
+      "down",
+    );
+  });
+
+  it("shows the rating being sent before it is saved", () => {
+    expect(displayedRating(withFeedback({ rating: null, sending: "up", failed: false }))).toBe(
+      "up",
+    );
+  });
+
+  it("prefers the rating being sent over the saved one", () => {
+    expect(displayedRating(withFeedback({ rating: "up", sending: "down", failed: false }))).toBe(
+      "down",
+    );
+  });
+
+  it("falls back to the saved rating after a change failed", () => {
+    expect(displayedRating(withFeedback({ rating: "up", sending: null, failed: true }))).toBe("up");
+  });
+
+  it("shows no rating after the first rating failed", () => {
+    expect(displayedRating(withFeedback({ rating: null, sending: null, failed: true }))).toBeNull();
+  });
+});
+
+describe("describeFeedback", () => {
+  const FAILED = "Couldn't save your rating. Please try again.";
+  const THANKS = "Thanks for the feedback.";
+
+  function withFeedback(feedback: Feedback): AssistantMessage {
+    return answer("done", { requestId: "req-1", feedback });
+  }
+
+  it("says nothing before the answer is rated", () => {
+    expect(
+      describeFeedback(withFeedback({ rating: null, sending: null, failed: false })),
+    ).toBeNull();
+  });
+
+  it("says nothing while the first rating is being sent", () => {
+    expect(
+      describeFeedback(withFeedback({ rating: null, sending: "up", failed: false })),
+    ).toBeNull();
+  });
+
+  it("says nothing while a change of a saved rating is being sent", () => {
+    expect(
+      describeFeedback(withFeedback({ rating: "up", sending: "down", failed: false })),
+    ).toBeNull();
+  });
+
+  it.each(["up", "down"] as const)("thanks the visitor once %s is saved", (rating) => {
+    expect(describeFeedback(withFeedback({ rating, sending: null, failed: false }))).toBe(THANKS);
+  });
+
+  it("asks to try again when the first rating failed", () => {
+    expect(describeFeedback(withFeedback({ rating: null, sending: null, failed: true }))).toBe(
+      FAILED,
+    );
+  });
+
+  it("asks to try again when a change failed, even with a saved rating", () => {
+    expect(describeFeedback(withFeedback({ rating: "up", sending: null, failed: true }))).toBe(
+      FAILED,
+    );
   });
 });
