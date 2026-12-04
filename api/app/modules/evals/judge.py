@@ -50,6 +50,10 @@ class JudgeVerdict(BaseModel):
     language_matches: StrictBool  # answered in the question's language
 
 
+# Reasoning plus one line per fact and claim: a few hundred tokens. The cap only stops a
+# runaway reply; a verdict cut off by it is recorded as a failure, never scored.
+JUDGE_MAX_TOKENS = 4096
+
 # Sent as the structured output format (output_config.format): the API then guarantees JSON
 # of this shape. extra="forbid" gives every object the "additionalProperties": false it needs.
 JUDGE_OUTPUT_SCHEMA: dict[str, Any] = JudgeVerdict.model_json_schema()

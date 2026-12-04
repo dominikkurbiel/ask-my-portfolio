@@ -20,15 +20,12 @@ from anthropic.types.messages import (
 from anthropic.types.messages.batch_create_params import Request
 from pydantic import ValidationError
 
-from app.modules.evals.judge import JUDGE_OUTPUT_SCHEMA, JudgeVerdict
+from app.modules.evals.judge import JUDGE_MAX_TOKENS, JUDGE_OUTPUT_SCHEMA, JudgeVerdict
 from app.modules.evals.port import Judged, JudgeFailed, JudgeOutcome, JudgeRequest
 from app.modules.llm import usage_from_anthropic
 
 logger = logging.getLogger(__name__)
 
-# Reasoning plus one line per fact and claim: a few hundred tokens. The cap only stops a
-# runaway reply; a verdict cut off by it is recorded as a failure, never scored.
-JUDGE_MAX_TOKENS = 4096
 DEFAULT_JUDGE_EFFORT = "low"
 
 
