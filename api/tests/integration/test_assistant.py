@@ -4,7 +4,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 import pytest
 from sqlalchemy import delete, func, select
@@ -644,7 +644,9 @@ async def test_model_failure_propagates_and_is_recorded_at_the_max_cost(
     (row,) = await rows_for(marker, sessionmaker)
     assert row.status == RequestStatus.ERROR
     assert row.error == "LLMError"
-    assert row.cost_usd == estimate_max_cost_usd(llm.requests[0])
+    # The column keeps 8 decimals and the recorder rounds the ceiling up, never down
+    ceiling = estimate_max_cost_usd(llm.requests[0])
+    assert row.cost_usd == ceiling.quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
 
 
 async def test_consumer_closing_early_records_one_cancelled_row(
