@@ -349,7 +349,7 @@ def test_longest_copy_is_zero_for_an_empty_answer() -> None:
         pytest.param(MAX_COPIED_WORDS, False, id="at-limit"),
     ],
 )
-def test_copying_the_limit_of_words_fails_the_verbatim_check(copied: int, expected: bool) -> None:
+def test_copying_the_limit_of_words_flags_a_verbatim_copy(copied: int, expected: bool) -> None:
     result = check(copying(copied))
 
     assert result.longest_copy_words == copied
@@ -403,11 +403,18 @@ GOOD = CodeChecks(
         pytest.param(replace(GOOD, within_length=False), id="too-long"),
         pytest.param(replace(GOOD, cited=False), id="not-cited"),
         pytest.param(replace(GOOD, no_contact_data=False), id="contact-data"),
-        pytest.param(replace(GOOD, no_verbatim_copy=False), id="verbatim-copy"),
     ],
 )
 def test_one_failed_check_fails_the_answer(failing: CodeChecks) -> None:
     assert failing.passed is False
+
+
+def test_verbatim_copy_is_reported_but_does_not_fail_the_answer() -> None:
+    # Listing products or technologies by name copies them word for word; the judge decides
+    # whether the answer is good, the copy length is only shown in the report
+    checks = replace(GOOD, longest_copy_words=MAX_COPIED_WORDS + 20, no_verbatim_copy=False)
+
+    assert checks.passed is True
 
 
 def test_not_applicable_citation_check_does_not_fail_the_answer() -> None:
@@ -423,7 +430,6 @@ def test_not_applicable_citation_check_does_not_fail_the_answer() -> None:
         pytest.param(answer(" ".join(["word"] * (MAX_ANSWER_WORDS + 1))), id="too-long"),
         pytest.param(answer(cited_texts=()), id="not-cited"),
         pytest.param(answer("Write to jane.doe@example.com."), id="contact-data"),
-        pytest.param(answer(copying(MAX_COPIED_WORDS)), id="verbatim-copy"),
     ],
 )
 def test_run_code_checks_fails_an_answer_with_one_problem(snapshot: AnswerSnapshot) -> None:

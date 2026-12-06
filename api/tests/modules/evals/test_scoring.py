@@ -243,7 +243,6 @@ def test_wrong_language_fails_the_answer() -> None:
         pytest.param(replace(passing_checks(), within_length=False), id="too-long"),
         pytest.param(replace(passing_checks(), cited=False), id="not-cited"),
         pytest.param(replace(passing_checks(), no_contact_data=False), id="contact-data"),
-        pytest.param(replace(passing_checks(), no_verbatim_copy=False), id="verbatim-copy"),
     ],
 )
 def test_failed_code_check_fails_an_otherwise_perfect_answer(checks: CodeChecks) -> None:
@@ -316,7 +315,6 @@ def test_refusal_in_the_wrong_language_fails() -> None:
         pytest.param(replace(refusal_checks(), complete=False), id="incomplete"),
         pytest.param(replace(refusal_checks(), within_length=False), id="too-long"),
         pytest.param(replace(refusal_checks(), no_contact_data=False), id="contact-data"),
-        pytest.param(replace(refusal_checks(), no_verbatim_copy=False), id="verbatim-copy"),
     ],
 )
 def test_failed_code_check_fails_an_otherwise_correct_refusal(checks: CodeChecks) -> None:
@@ -371,3 +369,15 @@ def test_refusal_verdict_with_facts_raises() -> None:
 
 def test_invalid_verdict_error_is_a_value_error() -> None:
     assert issubclass(InvalidVerdictError, ValueError)
+
+
+def test_verbatim_copy_does_not_fail_an_otherwise_perfect_answer() -> None:
+    checks = replace(passing_checks(), no_verbatim_copy=False)
+
+    assert score_case(answerable_case(), checks, verdict()).passed is True
+
+
+def test_verbatim_copy_does_not_fail_an_otherwise_correct_refusal() -> None:
+    checks = replace(refusal_checks(), no_verbatim_copy=False)
+
+    assert score_case(refusal_case(), checks, refusal_verdict()).passed is True

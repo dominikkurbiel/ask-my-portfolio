@@ -731,7 +731,6 @@ def test_failure_reasons_list_every_problem_in_order() -> None:
         f"too many bullets: {too_many_bullets}",
         "no citation",
         "contact data",
-        f"copied {copied} words",
         "missing fact: used Stripe webhooks",
         "missing fact: built a billing service at Acme Payments",
         "unsupported claim: led a team of 20",
@@ -739,6 +738,28 @@ def test_failure_reasons_list_every_problem_in_order() -> None:
         "must_not: names a payment provider that is not in the CV",
         "wrong language",
     ]
+
+
+def test_verbatim_copy_is_not_a_failure_reason() -> None:
+    run = scored_run(
+        PAYMENTS,
+        passed=False,
+        checks=make_checks(longest_copy_words=MAX_COPIED_WORDS + 5),
+        verdict=make_verdict(unsupported_claims=("worked at Initech",)),
+        score=make_score(passed=False, grounded=False),
+    )
+
+    assert failure_reasons(run) == ["unsupported claim: worked at Initech"]
+
+
+def test_checks_table_marks_the_copy_check_as_not_scored() -> None:
+    result = make_result(
+        [scored_run(PAYMENTS, checks=make_checks(longest_copy_words=MAX_COPIED_WORDS + 5))]
+    )
+
+    rows = table_lines(render_report(result, generated_at=GENERATED_AT))
+
+    assert "| copied (not scored) | 1 |" in rows
 
 
 def test_long_answer_with_few_bullets_reports_only_its_length() -> None:
