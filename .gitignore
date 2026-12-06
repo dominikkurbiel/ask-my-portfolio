@@ -40,3 +40,5 @@ CLAUDE.local.md
 /content/
 # Eval questions about the real content are private too
 /evals/private/
+# Eval runs and cached verdicts: with the private dataset they describe the real content
+/evals/runs/
