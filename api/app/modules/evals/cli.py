@@ -317,7 +317,12 @@ def build_answerer(config: EvalConfig, deps: AssistantDependencies) -> Answerer:
 
 
 def _confirm(prompt: str) -> bool:
-    return input(f"{prompt} [y/N] ").strip().casefold() in {"y", "yes"}
+    try:
+        reply = input(f"{prompt} [y/N] ")
+    except EOFError:  # no one to answer (not a terminal): the answer is no
+        print()
+        return False
+    return reply.strip().casefold() in {"y", "yes"}
 
 
 def _print(text: str) -> None:
