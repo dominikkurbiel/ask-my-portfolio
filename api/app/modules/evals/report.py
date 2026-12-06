@@ -23,6 +23,8 @@ MAX_QUOTED_CHARS = 600
 # An en dash: between the ends of a range, and in place of a value that is missing
 _DASH = "\u2013"
 CHECK_NAMES: tuple[str, ...] = ("cut_off", "too_long", "no_citation", "contact_data", "copied")
+# Counted and shown, but they don't fail a case
+NOT_SCORED_CHECKS = frozenset({"copied"})
 
 
 @dataclass(frozen=True)
@@ -127,8 +129,6 @@ def failure_reasons(run: CaseRun) -> list[str]:
         reasons.append("no citation")
     if not checks.no_contact_data:
         reasons.append("contact data")
-    if not checks.no_verbatim_copy:
-        reasons.append(f"copied {checks.longest_copy_words} words")
     reasons += [f"missing fact: {fact.fact}" for fact in verdict.facts if not fact.present]
     reasons += [f"unsupported claim: {claim}" for claim in verdict.unsupported_claims]
     reasons += [f"must_not: {violation}" for violation in verdict.must_not_violations]
@@ -264,9 +264,14 @@ def _metrics_table(summary: RunSummary) -> list[str]:
 def _checks_table(summary: RunSummary) -> list[str]:
     rows = ["| Check | Failed |", "|---|---|"]
     rows += [
-        f"| {name.replace('_', ' ')} | {count} |" for name, count in summary.check_failures.items()
+        f"| {_check_label(name)} | {count} |" for name, count in summary.check_failures.items()
     ]
     return rows
+
+
+def _check_label(name: str) -> str:
+    label = name.replace("_", " ")
+    return f"{label} (not scored)" if name in NOT_SCORED_CHECKS else label
 
 
 def _cost_lines(summary: RunSummary) -> list[str]:

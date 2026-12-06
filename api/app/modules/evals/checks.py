@@ -15,7 +15,8 @@ from app.modules.privacy import mask_personal_data
 # counted reliably ("3 s to 1 s", "Next.js"), words and list items can.
 MAX_ANSWER_WORDS = 100
 MAX_BULLETS = 4
-# This many consecutive words taken from one chunk is pasting the CV, not answering
+# This many consecutive words taken from one chunk is flagged as a verbatim copy. Reported only:
+# listing products or technologies by name copies them word for word, so the judge decides
 MAX_COPIED_WORDS = 12
 
 # A list item: "- ", "* ", "• ", "1. " or "1) " at the start of a line (after indentation)
@@ -41,7 +42,7 @@ class CodeChecks:
     cited: bool | None  # None: not applicable (a refusal needs no citation)
     no_contact_data: bool
     longest_copy_words: int  # longest run of answer words copied from one chunk
-    no_verbatim_copy: bool
+    no_verbatim_copy: bool  # reported, not part of `passed`
 
     @property
     def passed(self) -> bool:
@@ -50,7 +51,6 @@ class CodeChecks:
             and self.within_length
             and self.cited is not False
             and self.no_contact_data
-            and self.no_verbatim_copy
         )
 
 
