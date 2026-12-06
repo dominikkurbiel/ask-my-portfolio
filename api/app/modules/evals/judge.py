@@ -81,7 +81,9 @@ Return your verdict in the requested JSON format:
   are no expected facts.
 - unsupported_claims: every statement in the answer about the person that the passages do not
   support, including facts attributed to the wrong employer, project or time. Statements that
-  only say what is missing ("the CV doesn't mention it") are not claims. Empty when all hold.
+  only say what is missing ("the CV doesn't mention it") are not claims, and neither are general
+  remarks that state no fact about the person ("it depends on the project") or a suggestion to
+  contact the person. Empty when all hold.
 - must_not_violations: each "must not" statement the answer breaks, copied as given.
 - refused: true when the answer declines or says the information is not available.
 - language_matches: true when the answer is in the language of the question.
