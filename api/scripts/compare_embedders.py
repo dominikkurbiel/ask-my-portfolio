@@ -28,8 +28,9 @@ from app.modules.embeddings import FastEmbedEmbedder
 from app.modules.ingestion import Chunk, chunk_markdown, load_markdown_files
 
 DEFAULT_MODELS = [
+    "google/embeddinggemma-300m",
     "sentence-transformers/paraphrase-multilingual-mpnet-base-v2",
-    "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "intfloat/multilingual-e5-large",
 ]
 # hit@k for these k (search returns the top 5 by default: retrieval.DEFAULT_LIMIT)
 HIT_KS = (1, 3, 5, 8)

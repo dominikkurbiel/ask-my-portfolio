@@ -23,7 +23,7 @@ Retrieval-augmented generation (RAG):
 | ---------- | -------------------------------------------------------------------------- |
 | API        | Python 3.13, FastAPI, Pydantic v2, SQLAlchemy 2 (async), Alembic            |
 | Data       | PostgreSQL 17 + pgvector                                                    |
-| Embeddings | fastembed, local multilingual `paraphrase-multilingual-mpnet-base-v2` (768 dims) |
+| Embeddings | fastembed, local multilingual `embeddinggemma-300m` (768 dims) |
 | LLM        | Claude (Anthropic SDK) with native citations: Haiku 5.5 by default, Sonnet 5.5 / Opus 5.5 selectable in runtime settings |
 | Web        | Next.js 16, React 19, TanStack Query, client generated from OpenAPI (orval) |
 | Quality    | ruff, pyright (strict), pytest + testcontainers, Vitest, GitHub Actions     |

@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db import Base
 
 # Size of the vectors stored in chunks.embedding. It must match the embedding model
-# (paraphrase-multilingual-mpnet-base-v2 has 768); switching to a model with another size
+# (embeddinggemma-300m has 768); switching to a model with another size
 # needs a migration and a full re-index.
 EMBEDDING_DIMENSIONS = 768
 
