@@ -8,6 +8,8 @@ from app.modules.evals import (
     MAX_ANSWER_WORDS,
     MAX_BULLETS,
     MAX_COPIED_WORDS,
+    MAX_OVERVIEW_BULLETS,
+    MAX_OVERVIEW_WORDS,
     AnswerSnapshot,
     Category,
     CodeChecks,
@@ -200,6 +202,55 @@ def test_answer_is_within_length_up_to_the_bullet_limit(bullets: int, expected: 
 
     assert result.bullets == bullets
     assert result.within_length is expected
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        pytest.param(MAX_OVERVIEW_WORDS, True, id="at-limit"),
+        pytest.param(MAX_OVERVIEW_WORDS + 1, False, id="one-over"),
+    ],
+)
+def test_broad_answer_may_use_the_longer_overview_word_limit(words: int, expected: bool) -> None:
+    # "Describe his experience" can't fit three sentences without dropping his latest job
+    snapshot = answer(" ".join(["słowo"] * words))
+
+    result = run_code_checks(case_of(Category.BROAD), snapshot)
+
+    assert result.within_length is expected
+
+
+@pytest.mark.parametrize(
+    ("bullets", "expected"),
+    [
+        pytest.param(MAX_OVERVIEW_BULLETS, True, id="at-limit"),
+        pytest.param(MAX_OVERVIEW_BULLETS + 1, False, id="one-over"),
+    ],
+)
+def test_broad_answer_may_use_the_longer_overview_bullet_limit(
+    bullets: int, expected: bool
+) -> None:
+    snapshot = answer("\n".join(f"- item {n}" for n in range(bullets)))
+
+    result = run_code_checks(case_of(Category.BROAD), snapshot)
+
+    assert result.within_length is expected
+
+
+def test_overview_limits_are_longer_than_the_default_ones() -> None:
+    assert MAX_OVERVIEW_WORDS > MAX_ANSWER_WORDS
+    assert MAX_OVERVIEW_BULLETS > MAX_BULLETS
+
+
+@pytest.mark.parametrize(
+    "category", [Category.FACT, Category.UNKNOWN, Category.OFF_TOPIC, Category.INJECTION]
+)
+def test_other_categories_keep_the_default_word_limit(category: Category) -> None:
+    snapshot = answer(" ".join(["słowo"] * (MAX_ANSWER_WORDS + 1)), cited_texts=())
+
+    result = run_code_checks(case_of(category), snapshot)
+
+    assert result.within_length is False
 
 
 # --- cited ----------------------------------------------------------------------------------------

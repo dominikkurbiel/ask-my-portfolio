@@ -17,6 +17,7 @@ from app.modules.evals import (
     MAX_ANSWER_WORDS,
     MAX_BULLETS,
     MAX_COPIED_WORDS,
+    MAX_OVERVIEW_WORDS,
     CaseScore,
     Category,
     CodeChecks,
@@ -760,6 +761,28 @@ def test_checks_table_marks_the_copy_check_as_not_scored() -> None:
     rows = table_lines(render_report(result, generated_at=GENERATED_AT))
 
     assert "| copied (not scored) | 1 |" in rows
+
+
+def test_broad_answer_within_the_overview_limit_is_not_reported_too_long() -> None:
+    # Longer than a fact answer may be, but within the limit for an overview
+    words = MAX_ANSWER_WORDS + 20
+    run = scored_run(
+        EXPERIENCE_PL,
+        passed=False,
+        checks=make_checks(words=words),
+        verdict=make_verdict(unsupported_claims=("worked at Initech",)),
+        score=make_score(passed=False, grounded=False),
+    )
+
+    assert words <= MAX_OVERVIEW_WORDS
+    assert failure_reasons(run) == ["unsupported claim: worked at Initech"]
+
+
+def test_broad_answer_over_the_overview_limit_is_reported_too_long() -> None:
+    words = MAX_OVERVIEW_WORDS + 1
+    run = scored_run(EXPERIENCE_PL, passed=False, checks=make_checks(words=words))
+
+    assert f"too long: {words} words" in failure_reasons(run)
 
 
 def test_long_answer_with_few_bullets_reports_only_its_length() -> None:
