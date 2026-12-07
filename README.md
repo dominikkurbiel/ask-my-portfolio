@@ -84,6 +84,47 @@ writes).
 assistant about yourself, put your own `cv.md` and `about.md` in `content/` (the sample folder's
 README explains how to structure them).
 
+A file can have a translation next to it: `cv.pl.md` is the Polish version of `cv.md`. A question in
+Polish then searches `cv.pl.md` instead of `cv.md` (files without a translation are always searched),
+so answers don't mix languages. Small models tend to copy cited passages word for word, and an
+English passage in a Polish answer reads badly.
+
+## Evaluation
+
+Two evals measure every change, on questions with known answers:
+
+```bash
+cd api && uv run poe eval-retrieval   # free: do the right chunks come up? hit@k and MRR, per model
+cd api && uv run poe eval-answers     # paid: real answers graded by a stronger model (asks first)
+```
+
+- **Retrieval:** each question is labelled with the chunks that answer it. Runs locally, no API calls,
+  so it can compare embedding models in a minute.
+- **Answers:** each case has a category (fact, broad, unknown, off-topic, injection), the facts a correct
+  answer must contain and what it must never say. Free code checks run first (length, citations,
+  contact data, verbatim copies), then Claude Sonnet 5.5 judges recall of facts, unsupported claims,
+  language and refusals through the Batch API (half price, verdicts cached). The run prints its
+  worst-case cost up front and stops at a cap. `--reps 3` repeats each case to find flaky ones,
+  `--answer-model` compares models.
+
+Public sample sets for the Jane Doe content: `evals/retrieval.example.yaml`, `evals/answers.example.yaml`
+(set `CONTENT_DIR` to `content.example/`, index it, then pass `--dataset`). The sets about my real
+CV are private, like the CV.
+
+Results on my real CV (33 cases, private set, December 2026):
+
+| Change | Retrieval hit@5 | Answers passed | Notes |
+|---|---|---|---|
+| Baseline (`paraphrase-multilingual-mpnet`) | 14/22 | 21/33 (64%) | facts recall 0.66 |
+| `embeddinggemma-300m` (trained for retrieval, half the RAM) | 17/22 | — | |
+| One topic per CV section | 20/22 | 22/33 | facts recall 0.83 |
+| Prompt and profile fixes (longer overviews, career summary in the profile) | 20/22 | 25/33 | facts recall 0.91 |
+| Polish translation of the content, searched for Polish questions | 20/22 | **27/33 (82%)** | 100% answered in the question's language (was 62% on Polish questions) |
+
+Model comparison on the same set: Claude Sonnet 5.5 also passes 27/33 but costs about 18× more per
+answer ($0.0054 vs $0.0003) and is slower (2.1 s vs 1.4 s median), so Claude Haiku 5.5 stays the
+default.
+
 ## Project structure
 
 ```
@@ -104,7 +145,8 @@ docker-compose.yml   local PostgreSQL + pgvector
 - [x] Answers with citations, model registry, cost tracking, daily budget
 - [x] Streaming chat UI: Server-Sent Events, readable sources with the cited quotes, 👍/👎 feedback,
       pinned profile section, contact data masked in the logs
-- [ ] Evaluation set: retrieval and answer quality (LLM-as-judge), model comparison
+- [x] Evaluation: retrieval (hit@k, MRR) and answer quality (code checks + LLM-as-judge), model
+      comparison, translated content searched in the question's language
 - [ ] Admin panel: conversations, traces, costs, feedback, runtime settings (GitHub OAuth)
 - [ ] Indexing GitHub repositories, code chunked by functions with permalinks to lines
 - [ ] Hybrid search (full-text + vectors, reciprocal rank fusion)
