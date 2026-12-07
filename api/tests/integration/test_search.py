@@ -884,3 +884,52 @@ async def test_sample_content_profile_is_included_for_an_unrelated_question(
         ("Profile", True),
         ("Billing service", False),
     ]
+
+
+# The question's language: a Polish question searches the Polish translation of a file
+
+
+async def test_polish_search_uses_the_polish_version_of_a_translated_file(
+    session: AsyncSession,
+) -> None:
+    await add_document(session, path="cv.md", chunks=[("english cv", at_similarity(0.9))])
+    await add_document(session, path="cv.pl.md", chunks=[("polskie cv", at_similarity(0.5))])
+    await add_document(session, path="about.md", chunks=[("about", at_similarity(0.3))])
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, language="pl")
+
+    assert [result.content for result in results] == ["polskie cv", "about"]
+
+
+async def test_english_search_skips_the_polish_version(session: AsyncSession) -> None:
+    await add_document(session, path="cv.md", chunks=[("english cv", at_similarity(0.5))])
+    await add_document(session, path="cv.pl.md", chunks=[("polskie cv", at_similarity(0.9))])
+
+    results = await search_chunks(session, StubEmbedder(), QUERY, language="en")
+
+    assert [result.content for result in results] == ["english cv"]
+
+
+async def test_search_without_a_language_uses_every_file(session: AsyncSession) -> None:
+    await add_document(session, path="cv.md", chunks=[("english cv", at_similarity(0.9))])
+    await add_document(session, path="cv.pl.md", chunks=[("polskie cv", at_similarity(0.5))])
+
+    results = await search_chunks(session, StubEmbedder(), QUERY)
+
+    assert [result.content for result in results] == ["english cv", "polskie cv"]
+
+
+async def test_polish_search_pins_only_the_polish_profile(session: AsyncSession) -> None:
+    english, *_ = await add_document(
+        session, path="cv.md", chunks=[("english profile", at_similarity(0.1))]
+    )
+    polish, *_ = await add_document(
+        session, path="cv.pl.md", chunks=[("polski profil", at_similarity(0.1))]
+    )
+    await pin(session, english, polish)
+
+    results = await search_chunks(
+        session, StubEmbedder(), QUERY, include_pinned=True, language="pl"
+    )
+
+    assert summary(results) == [("polski profil", True)]
