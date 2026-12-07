@@ -4,6 +4,7 @@ The real SDK client talks to an httpx MockTransport, so the tests cover the SDK'
 too, without network and without cost.
 """
 
+import asyncio
 import json
 from collections.abc import Callable
 from typing import Any
@@ -277,6 +278,98 @@ async def test_batch_judge_sends_nothing_for_no_requests() -> None:
         raise AssertionError("no request expected")
 
     assert await AnthropicBatchJudge(client_for(handler), model=MODEL).judge_all([]) == []
+
+
+class FlakyBatchApi(FakeBatchApi):
+    """FakeBatchApi whose create or poll calls fail with a server error a number of times."""
+
+    def __init__(
+        self, results: list[dict[str, object]], *, failed_creates: int = 0, failed_polls: int = 0
+    ) -> None:
+        super().__init__(results, polls=0)
+        self.failed_creates = failed_creates
+        self.failed_polls = failed_polls
+        self.creates = 0
+        self.canceled = False
+
+    def __call__(self, http_request: httpx.Request) -> httpx.Response:
+        path = http_request.url.path
+        server_error = httpx.Response(500, json={"type": "error", "error": {"type": "api_error"}})
+        if http_request.method == "POST" and path == "/v1/messages/batches":
+            self.creates += 1
+            if self.creates <= self.failed_creates:
+                return server_error
+        if path == f"/v1/messages/batches/{BATCH_ID}/cancel":
+            self.canceled = True
+            return httpx.Response(200, json=batch_json("canceling"))
+        if path == f"/v1/messages/batches/{BATCH_ID}" and self.failed_polls > 0:
+            self.failed_polls -= 1
+            return server_error
+        return super().__call__(http_request)
+
+
+def retrying_client_for(handler: Callable[[httpx.Request], httpx.Response]) -> AsyncAnthropic:
+    return AsyncAnthropic(
+        api_key="test-key",
+        max_retries=2,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+
+async def test_batch_judge_never_retries_creating_a_batch() -> None:
+    # A create that timed out may still have reached the server: a retry could start (and bill)
+    # a second batch nobody reads
+    api = FlakyBatchApi([succeeded("a_r0")], failed_creates=1)
+    judge = AnthropicBatchJudge(retrying_client_for(api), model=MODEL, sleep=no_sleep)
+
+    (outcome,) = await judge.judge_all([request("a_r0")])
+
+    assert api.creates == 1
+    assert outcome == JudgeFailed(key="a_r0", reason="api_error", detail="InternalServerError")
+
+
+async def test_batch_judge_keeps_polling_after_a_few_failed_polls() -> None:
+    api = FlakyBatchApi([succeeded("a_r0")], failed_polls=3)
+    judge = AnthropicBatchJudge(client_for(api), model=MODEL, sleep=no_sleep)
+
+    (outcome,) = await judge.judge_all([request("a_r0")])
+
+    assert isinstance(outcome, Judged)
+    assert not api.canceled
+
+
+async def test_batch_judge_cancels_the_batch_when_polling_keeps_failing() -> None:
+    # A batch left running is still billed: cancel it rather than abandon it
+    api = FlakyBatchApi([succeeded("a_r0")], failed_polls=100)
+    judge = AnthropicBatchJudge(client_for(api), model=MODEL, sleep=no_sleep)
+
+    (outcome,) = await judge.judge_all([request("a_r0")])
+
+    assert api.canceled
+    assert outcome == JudgeFailed(
+        key="a_r0", reason="api_error", detail="InternalServerError", batch=True
+    )
+
+
+async def test_batch_judge_cancels_the_batch_when_the_run_is_interrupted() -> None:
+    api = FakeBatchApi([succeeded("a_r0")], polls=10)
+    canceled: list[str] = []
+
+    def handler(http_request: httpx.Request) -> httpx.Response:
+        if http_request.url.path.endswith("/cancel"):
+            canceled.append(http_request.url.path)
+            return httpx.Response(200, json=batch_json("canceling"))
+        return api(http_request)
+
+    async def interrupted_sleep(_: float) -> None:
+        raise asyncio.CancelledError  # what Ctrl-C does to a running asyncio program
+
+    judge = AnthropicBatchJudge(client_for(handler), model=MODEL, sleep=interrupted_sleep)
+
+    with pytest.raises(asyncio.CancelledError):
+        await judge.judge_all([request("a_r0")])
+
+    assert canceled == [f"/v1/messages/batches/{BATCH_ID}/cancel"]
 
 
 # --- the fake -------------------------------------------------------------------------------------
