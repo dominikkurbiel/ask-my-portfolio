@@ -46,7 +46,12 @@ class CaseLanguage(StrEnum):
 
 # Strict: a number in the YAML (question: 42) is an error, not silently turned into text
 _Text = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)]
-_Id = Annotated[str, StringConstraints(strict=True, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
+# Ids become batch request ids, "<id>_r<rep>", which the Batch API limits to 64 characters
+MAX_ID_CHARS = 60
+_Id = Annotated[
+    str,
+    StringConstraints(strict=True, max_length=MAX_ID_CHARS, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$"),
+]
 _Question = Annotated[
     str,
     StringConstraints(
@@ -75,6 +80,12 @@ class EvalCase(BaseModel):
             raise ValueError(
                 f"facts: a '{self.category}' case expects a refusal, so it must list no facts"
             )
+        # The judge returns each fact once, matched ignoring case: a repeated one can't be scored
+        seen: set[str] = set()
+        for fact in self.facts:
+            if fact.casefold() in seen:
+                raise ValueError(f"facts: '{fact}' is listed twice")
+            seen.add(fact.casefold())
         return self
 
 
