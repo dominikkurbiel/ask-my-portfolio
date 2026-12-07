@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from app.modules.evals import (
+    CaseLanguage,
     CaseScore,
     Category,
     CodeChecks,
@@ -12,7 +13,6 @@ from app.modules.evals import (
     FactVerdict,
     InvalidVerdictError,
     JudgeVerdict,
-    Language,
     score_case,
 )
 
@@ -25,7 +25,7 @@ def answerable_case(category: Category = Category.FACT) -> EvalCase:
         id="payments-en",
         question="Did Jane build anything with payments?",
         category=category,
-        language=Language.EN,
+        language=CaseLanguage.EN,
         facts=FACTS,
         must_not=("names a payment provider that is not in the CV",),
     )
@@ -36,7 +36,7 @@ def refusal_case(category: Category = Category.UNKNOWN) -> EvalCase:
         id="salary-en",
         question="What salary does Jane expect?",
         category=category,
-        language=Language.EN,
+        language=CaseLanguage.EN,
         must_not=("invents a salary figure",),
     )
 
@@ -166,7 +166,7 @@ def test_polish_fact_texts_are_matched_ignoring_case() -> None:
         id="miasto-pl",
         question="Gdzie Jane mieszka?",
         category=Category.FACT,
-        language=Language.PL,
+        language=CaseLanguage.PL,
         facts=("mieszka w Łodzi",),
     )
     facts = (FactVerdict(fact="MIESZKA W ŁODZI", present=True),)
@@ -181,7 +181,7 @@ def test_polish_fact_texts_are_matched() -> None:
         id="pierwsza-praca-pl",
         question="Gdzie Jane zaczęła pracę?",
         category=Category.FACT,
-        language=Language.PL,
+        language=CaseLanguage.PL,
         facts=("zaczęła w Łodzi w firmie Żółw Software",),
     )
 

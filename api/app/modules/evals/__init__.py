@@ -13,10 +13,10 @@ from app.modules.evals.checks import (
 )
 from app.modules.evals.dataset import (
     ANSWERABLE,
+    CaseLanguage,
     Category,
     DatasetError,
     EvalCase,
-    Language,
     load_dataset,
 )
 from app.modules.evals.judge import (
@@ -39,6 +39,7 @@ __all__ = [
     "MAX_OVERVIEW_BULLETS",
     "MAX_OVERVIEW_WORDS",
     "AnswerSnapshot",
+    "CaseLanguage",
     "CaseScore",
     "Category",
     "CodeChecks",
@@ -50,7 +51,6 @@ __all__ = [
     "JudgePrompt",
     "JudgeVerdict",
     "JudgedPassage",
-    "Language",
     "build_judge_prompt",
     "length_limits",
     "load_dataset",

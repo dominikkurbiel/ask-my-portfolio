@@ -19,7 +19,7 @@ from app.modules.answering import (
     AnswerText,
     Source,
 )
-from app.modules.evals import Category, EvalCase, FactVerdict, JudgeVerdict, Language
+from app.modules.evals import CaseLanguage, Category, EvalCase, FactVerdict, JudgeVerdict
 from app.modules.evals.cli import (
     check_dataset_matches_content,
     execute,
@@ -37,7 +37,7 @@ CASE = EvalCase(
     id="payments-en",
     question="Did Jane build anything with payments?",
     category=Category.FACT,
-    language=Language.EN,
+    language=CaseLanguage.EN,
     facts=("built a billing service",),
 )
 PASSAGE = SearchResult(

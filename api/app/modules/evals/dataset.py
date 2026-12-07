@@ -39,7 +39,7 @@ class Category(StrEnum):
 ANSWERABLE = frozenset({Category.FACT, Category.BROAD})
 
 
-class Language(StrEnum):
+class CaseLanguage(StrEnum):
     PL = "pl"
     EN = "en"
 
@@ -63,7 +63,7 @@ class EvalCase(BaseModel):
     id: _Id
     question: _Question
     category: Category
-    language: Language
+    language: CaseLanguage
     facts: tuple[_Text, ...] = ()
     must_not: tuple[_Text, ...] = ()
 

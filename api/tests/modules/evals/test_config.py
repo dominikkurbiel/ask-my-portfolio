@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from app.modules.evals import Category, EvalCase, Language
+from app.modules.evals import CaseLanguage, Category, EvalCase
 from app.modules.evals.config import EvalConfig, EvalConfigError, select_cases
 
 DATASET = Path("evals/answers.yaml")
@@ -22,7 +22,7 @@ def case(case_id: str) -> EvalCase:
         id=case_id,
         question=f"Question {case_id}?",
         category=Category.FACT,
-        language=Language.EN,
+        language=CaseLanguage.EN,
         facts=("built a billing service at Acme Payments",),
     )
 

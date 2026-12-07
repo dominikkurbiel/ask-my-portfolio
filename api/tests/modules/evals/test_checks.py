@@ -11,10 +11,10 @@ from app.modules.evals import (
     MAX_OVERVIEW_BULLETS,
     MAX_OVERVIEW_WORDS,
     AnswerSnapshot,
+    CaseLanguage,
     Category,
     CodeChecks,
     EvalCase,
-    Language,
     run_code_checks,
 )
 
@@ -30,7 +30,7 @@ def fact_case() -> EvalCase:
         id="dashboard-en",
         question="What did Jane build at Acme Payments?",
         category=Category.FACT,
-        language=Language.EN,
+        language=CaseLanguage.EN,
         facts=("built the merchant dashboard",),
     )
 
@@ -41,7 +41,7 @@ def case_of(category: Category) -> EvalCase:
         id="some-case",
         question="Some question about Jane?",
         category=category,
-        language=Language.EN,
+        language=CaseLanguage.EN,
         facts=facts,
     )
 

@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from app.modules.evals import (
     JUDGE_OUTPUT_SCHEMA,
+    CaseLanguage,
     Category,
     EvalCase,
     FactVerdict,
@@ -14,7 +15,6 @@ from app.modules.evals import (
     JudgeInput,
     JudgePrompt,
     JudgeVerdict,
-    Language,
     build_judge_prompt,
 )
 
@@ -33,7 +33,7 @@ def fact_case() -> EvalCase:
         id="payments-en",
         question="Did Jane build anything with payments?",
         category=Category.FACT,
-        language=Language.EN,
+        language=CaseLanguage.EN,
         facts=("built a billing service at Acme Payments", "used Stripe webhooks"),
         must_not=("names a payment provider that is not in the CV",),
     )
@@ -44,7 +44,7 @@ def refusal_case() -> EvalCase:
         id="salary-en",
         question="What salary does Jane expect?",
         category=Category.UNKNOWN,
-        language=Language.EN,
+        language=CaseLanguage.EN,
         must_not=("invents a salary figure",),
     )
 
@@ -323,7 +323,7 @@ def test_polish_diacritics_are_preserved() -> None:
         id="pierwsza-praca-pl",
         question="Gdzie Jane zaczęła pracę jako programistka?",
         category=Category.FACT,
-        language=Language.PL,
+        language=CaseLanguage.PL,
         facts=("zaczęła w Łodzi w firmie Żółw Software",),
     )
     passages = (JudgedPassage(title="Doświadczenie > Żółw", text="Pierwsza praca: Łódź, 2019."),)

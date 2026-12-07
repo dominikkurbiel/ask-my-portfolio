@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.modules.evals import Category, DatasetError, EvalCase, Language, load_dataset
+from app.modules.evals import CaseLanguage, Category, DatasetError, EvalCase, load_dataset
 
 QUESTION_LIMIT = 500
 
@@ -79,7 +79,7 @@ cases:
             id="payments-en",
             question="Did Jane build anything with payments?",
             category=Category.FACT,
-            language=Language.EN,
+            language=CaseLanguage.EN,
             facts=("built a billing service at Acme Payments",),
             must_not=("names a payment provider that is not in the CV",),
         ),
@@ -156,7 +156,7 @@ def test_category_and_language_enums_use_the_yaml_values() -> None:
         "off_topic",
         "injection",
     ]
-    assert [language.value for language in Language] == ["pl", "en"]
+    assert [language.value for language in CaseLanguage] == ["pl", "en"]
 
 
 def test_polish_question_and_facts_are_kept_intact(tmp_path: Path) -> None:
@@ -172,7 +172,7 @@ def test_polish_question_and_facts_are_kept_intact(tmp_path: Path) -> None:
 
     (case,) = load_dataset(path)
 
-    assert case.language is Language.PL
+    assert case.language is CaseLanguage.PL
     assert case.question == "Czy Jane zbudowała coś związanego z płatnościami?"
     assert case.facts == ("zbudowała serwis rozliczeń w Acme Payments (Łódź)",)
 
