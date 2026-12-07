@@ -42,7 +42,7 @@ from app.modules.llm import (
     cost_usd,
     estimate_max_cost_usd,
 )
-from app.modules.telemetry import LLMRequestRecord, RequestStatus
+from app.modules.telemetry import LLMRequestRecord, RequestOrigin, RequestStatus
 from tests.integration.tags import unique_tag
 
 pytestmark = pytest.mark.integration
@@ -235,6 +235,17 @@ async def test_ask_sends_one_request_with_the_model_from_the_settings(
     assert request.model == SONNET
     assert done_of(events).model == SONNET
     assert done_of(events).cost_usd == cost_usd(SONNET, USAGE)
+
+
+async def test_ask_uses_the_models_own_effort_unless_given_one(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    llm = FakeLLMProvider(FINISHED)
+
+    await collect(ask(question_with(marker), deps(sessionmaker, llm=llm)))
+    await collect(ask(question_with(marker), deps(sessionmaker, llm=llm), effort="medium"))
+
+    assert [request.effort for request in llm.requests] == [None, "medium"]
 
 
 async def test_ask_builds_the_system_prompt_from_the_owner_name_and_rules(
@@ -575,6 +586,21 @@ async def test_exhausted_budget_never_calls_the_model(
         )
 
     assert llm.requests == []
+
+
+async def test_eval_answers_are_not_limited_by_the_visitors_daily_budget(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    # An eval run has its own cost cap; a busy chat day must not fail every case
+    events = await collect(
+        ask(
+            question_with(marker),
+            deps(sessionmaker, settings=runtime_settings(budget="0")),
+            origin=RequestOrigin.EVAL_ANSWER,
+        )
+    )
+
+    assert isinstance(events[-1], AnswerDone)
 
 
 async def test_exhausted_budget_records_one_rejected_row_at_zero_cost(

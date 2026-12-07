@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.embeddings import Embedder
 from app.modules.ingestion import CONTENT_SOURCE, ChunkRecord, DocumentRecord
+from app.modules.language import Language
+from app.modules.retrieval.translations import skipped_translations
 
 # Measured with the retrieval eval: the top 5 covers every answerable question of the set,
 # while the top 3 misses two of eight. Claude filters out the irrelevant extra chunks.
@@ -44,11 +46,15 @@ async def search_chunks(
     limit: int = DEFAULT_LIMIT,
     min_score: float | None = None,
     include_pinned: bool = False,
+    language: Language | None = None,
 ) -> list[SearchResult]:
     """The `limit` chunks most similar to `query`, best first.
 
     With `include_pinned`, the pinned chunks (at most MAX_PINNED_CHUNKS, in document order)
     come first, whatever their score, followed by the `limit` best of the others.
+
+    With `language`, a file that has a translation in that language is left out, so that
+    the search reads e.g. cv.pl.md for a Polish question (see translations.py).
 
     The HNSW index is approximate, so which of several equally scored chunks make the cut at
     the limit isn't guaranteed; within the returned set, equal scores are ordered by chunk id.
@@ -59,6 +65,7 @@ async def search_chunks(
         raise ValueError("limit must be at least 1")
 
     query_vector = await embedder.embed_query(query)
+    skipped_ids = await _skipped_document_ids(session, language)
     # pgvector's <=> operator: cosine distance = 1 - cosine similarity
     distance = ChunkRecord.embedding.cosine_distance(query_vector).label("distance")
 
@@ -86,6 +93,7 @@ async def search_chunks(
                 # Only the owner's own content: a planted marker in a repository's README
                 # must not put that text in front of the model on every question
                 DocumentRecord.source == CONTENT_SOURCE,
+                DocumentRecord.id.not_in(skipped_ids),
             )
             .order_by(DocumentRecord.path, ChunkRecord.position)
             .limit(MAX_PINNED_CHUNKS)
@@ -113,6 +121,7 @@ async def search_chunks(
         .where(ChunkRecord.embedding_model == embedder.model_name)
         # Already included as pinned: the search fills `limit` with other chunks
         .where(ChunkRecord.id.not_in(pinned_ids))
+        .where(DocumentRecord.id.not_in(skipped_ids))
         # Plain ORDER BY distance + LIMIT is the shape a vector index (HNSW) can serve
         .order_by(distance)
         .limit(limit)
@@ -130,6 +139,15 @@ async def search_chunks(
             continue
         results.append(result)
     return pinned + results
+
+
+async def _skipped_document_ids(session: AsyncSession, language: Language | None) -> list[int]:
+    """Ids of the documents to leave out for `language`: the other version of a translated file."""
+    rows = (
+        await session.execute(select(DocumentRecord.id, DocumentRecord.source, DocumentRecord.path))
+    ).all()
+    skipped = skipped_translations(((row.source, row.path) for row in rows), language)
+    return [row.id for row in rows if (row.source, row.path) in skipped]
 
 
 # (id, heading_path, content, source, path, distance): the columns both queries select

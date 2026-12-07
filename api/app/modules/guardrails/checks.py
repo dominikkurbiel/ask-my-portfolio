@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.guardrails.settings import RuntimeSettings
 from app.modules.llm import LLMRequest, estimate_max_cost_usd
-from app.modules.telemetry import LLMRequestRecord
+from app.modules.telemetry import LLMRequestRecord, RequestOrigin
 
 MAX_QUESTION_CHARS = 500
 
@@ -46,13 +46,18 @@ def check_question(question: str, settings: RuntimeSettings) -> None:
 
 
 async def spent_today_usd(session: AsyncSession, *, now: datetime) -> Decimal:
-    """What the model calls cost since midnight UTC of `now`."""
+    """What the public chat's model calls cost since midnight UTC of `now`.
+
+    Eval calls don't count: an eval run has its own cost cap, and must neither use up the
+    visitors' budget nor be blocked by a busy day.
+    """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     total = await session.scalar(
         select(func.coalesce(func.sum(LLMRequestRecord.cost_usd), 0)).where(
-            LLMRequestRecord.created_at >= midnight
+            LLMRequestRecord.created_at >= midnight,
+            LLMRequestRecord.origin == RequestOrigin.CHAT,
         )
     )
     return Decimal(total or 0)

@@ -17,7 +17,7 @@ from app.modules.guardrails import (
     spent_today_usd,
 )
 from app.modules.llm import DEFAULT_MODEL, LLMRequest, SourceDocument
-from app.modules.telemetry import LLMRequestRecord, RequestStatus
+from app.modules.telemetry import LLMRequestRecord, RequestOrigin, RequestStatus
 
 pytestmark = pytest.mark.integration
 
@@ -38,10 +38,17 @@ def settings(budget: str) -> RuntimeSettings:
     return RuntimeSettings(model=DEFAULT_MODEL, daily_budget_usd=Decimal(budget), enabled=True)
 
 
-async def add_request(session: AsyncSession, *, created_at: datetime, cost: Decimal) -> None:
+async def add_request(
+    session: AsyncSession,
+    *,
+    created_at: datetime,
+    cost: Decimal,
+    origin: RequestOrigin = RequestOrigin.CHAT,
+) -> None:
     session.add(
         LLMRequestRecord(
             created_at=created_at,
+            origin=origin,
             question="Did she build a billing service?",
             model=DEFAULT_MODEL,
             status=RequestStatus.OK,
@@ -253,6 +260,27 @@ async def test_spent_today_includes_requests_at_exactly_midnight(session: AsyncS
     spent = await spent_today_usd(session, now=NOW)
 
     assert spent == Decimal("0.5")
+
+
+async def test_spent_today_counts_only_the_public_chat(session: AsyncSession) -> None:
+    # Evals have their own cost cap per run: they must not use up the visitors' budget
+    await add_request(session, created_at=NOW - timedelta(hours=1), cost=Decimal("0.25"))
+    await add_request(
+        session,
+        created_at=NOW - timedelta(hours=1),
+        cost=Decimal("0.5"),
+        origin=RequestOrigin.EVAL_ANSWER,
+    )
+    await add_request(
+        session,
+        created_at=NOW - timedelta(hours=1),
+        cost=Decimal("2"),
+        origin=RequestOrigin.EVAL_JUDGE,
+    )
+
+    spent = await spent_today_usd(session, now=NOW)
+
+    assert spent == Decimal("0.25")
 
 
 async def test_spent_today_ignores_earlier_days(session: AsyncSession) -> None:

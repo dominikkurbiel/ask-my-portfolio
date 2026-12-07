@@ -23,8 +23,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://portfolio:portfolio@localhost:5434/ask_my_portfolio"
     log_level: str = "INFO"
 
-    # Local multilingual embedding model (fastembed). Changing it means re-indexing everything.
-    embedding_model: str = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+    # Local multilingual embedding model (fastembed), trained for search (question -> passage).
+    # Chosen with the retrieval eval: the right chunk in the top 5 for 17 of 22 questions, against
+    # 14 for paraphrase-multilingual-mpnet-base-v2. Changing it means re-indexing everything.
+    embedding_model: str = "google/embeddinggemma-300m"
     # Where downloaded models are kept (outside the repo, survives restarts)
     embedding_cache_dir: Path = Path.home() / ".cache" / "ask-my-portfolio" / "fastembed"
 

@@ -78,8 +78,9 @@ def build_message_params(request: LLMRequest) -> MessageParams:
     model = get_model(request.model)
     if model.thinking is not None:
         params["thinking"] = cast(ThinkingConfigParam, dict(model.thinking))
-    if model.effort is not None:
-        params["output_config"] = cast(OutputConfigParam, {"effort": model.effort})
+    effort = request.effort or model.effort
+    if effort is not None:
+        params["output_config"] = cast(OutputConfigParam, {"effort": effort})
     return params
 
 
@@ -146,6 +147,11 @@ def _needs_space(last_char: str, first_char: str) -> bool:
         or last_char in _NO_SPACE_AFTER
         or first_char in _NO_SPACE_BEFORE
     )
+
+
+def usage_from_anthropic(usage: AnthropicUsage) -> Usage:
+    """Port usage from a finished (not streamed) message's usage."""
+    return _usage(usage, usage.output_tokens)
 
 
 def _usage(start: AnthropicUsage | None, output_tokens: int) -> Usage:

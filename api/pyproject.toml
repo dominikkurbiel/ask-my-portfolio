@@ -58,6 +58,11 @@ cmd = "python -m app.modules.assistant.cli"
 help = "Compare embedding models on labelled questions (default: evals/private/retrieval.yaml)"
 cmd = "python -m scripts.compare_embedders"
 
+[tool.poe.tasks.eval-answers]
+help = "Measure answer quality: real model answers judged by a model (asks before spending)"
+# A plain cmd, not a sequence: poe passes the flags only to a cmd task
+cmd = "python -m app.modules.evals.cli"
+
 [tool.poe.tasks.test]
 help = "Run all tests (integration tests need Docker)"
 cmd = "pytest"

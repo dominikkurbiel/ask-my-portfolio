@@ -22,9 +22,9 @@ from app.modules.guardrails import (
     check_question,
     load_runtime_settings,
 )
-from app.modules.llm import LLMProvider
+from app.modules.llm import Effort, LLMProvider
 from app.modules.privacy import mask_personal_data
-from app.modules.telemetry import record_llm_request
+from app.modules.telemetry import RequestOrigin, record_llm_request
 
 # An e-mail is at most 254 characters: masking this much past the limit catches contact data
 # that crosses the cut, while a huge question is never scanned in full
@@ -49,14 +49,21 @@ class AssistantDependencies:
 
 
 async def ask(
-    question: str, deps: AssistantDependencies, *, request_id: uuid.UUID | None = None
+    question: str,
+    deps: AssistantDependencies,
+    *,
+    request_id: uuid.UUID | None = None,
+    origin: RequestOrigin = RequestOrigin.CHAT,
+    effort: Effort | None = None,
 ) -> AsyncGenerator[AnswerEvent]:
     """Answer `question` with every guardrail applied and the call recorded.
 
     Order: settings → kill switch and length (cheap, before retrieval) → retrieval → budget
     (needs the built request) → model. Whatever happens, one llm_requests row is written,
     including rejections, so the admin panel can count them. `request_id` becomes that row's
-    public id (see record_llm_request).
+    public id (see record_llm_request); `origin` says who asked (a visitor or an eval run, which
+    skips the visitors' daily budget);
+    `effort` overrides the model's own effort (evals compare them; the chat never sets it).
     """
     # Strip once, here: everything after sees the same question, and padding can't slip a
     # huge input past the length check
@@ -78,8 +85,11 @@ async def ask(
                 owner_name=deps.owner_name,
                 owner_rules=deps.owner_rules,
                 model=settings.model,
+                effort=effort,
             )
-            await check_budget(session, prepared.request, settings, now=deps.now())
+            # The daily budget protects the public chat; an eval run has its own cost cap
+            if origin == RequestOrigin.CHAT:
+                await check_budget(session, prepared.request, settings, now=deps.now())
         # The session is closed here; from now on only the model is involved
         async with aclosing(stream_answer(prepared, deps.llm)) as events:
             async for event in events:
@@ -96,6 +106,7 @@ async def ask(
         sessionmaker=deps.sessionmaker,
         rejected=(GuardrailError,),
         request_id=request_id,
+        origin=origin,
     )
     # aclosing: if our consumer stops early, everything upstream is closed now (the recorder
     # writes its row, the model stream and its HTTP response are closed), not by the GC later

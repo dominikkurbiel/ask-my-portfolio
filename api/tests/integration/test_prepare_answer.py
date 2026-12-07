@@ -298,3 +298,23 @@ async def test_citation_of_a_pinned_chunk_becomes_a_source(session: AsyncSession
     done = events[-1]
     assert isinstance(done, AnswerDone)
     assert [source.heading_path for source in done.sources] == [("Jane Doe", "Profile")]
+
+
+async def test_prepare_answer_searches_in_the_language_of_the_question(
+    session: AsyncSession,
+) -> None:
+    await index_documents(
+        session,
+        embedder(),
+        source="content",
+        files=[
+            SourceFile(path="cv.md", text="# Jane Doe\n\nBuilt a billing service.\n"),
+            SourceFile(path="cv.pl.md", text="# Jane Doe\n\nZbudowała usługę płatności.\n"),
+        ],
+    )
+
+    prepared = await prepare_answer(
+        "Czy zbudowała usługę płatności?", session=session, embedder=embedder(), owner_name=OWNER
+    )
+
+    assert {result.document_path for result in prepared.results} == {"cv.pl.md"}

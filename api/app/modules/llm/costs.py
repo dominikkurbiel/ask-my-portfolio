@@ -6,6 +6,8 @@ from decimal import Decimal
 from app.modules.llm.registry import get_model
 
 _PER_MILLION = Decimal(1_000_000)
+# The Message Batches API halves the price of every kind of token
+BATCH_DISCOUNT = Decimal("0.5")
 
 
 @dataclass(frozen=True)
@@ -34,8 +36,8 @@ class Usage:
         )
 
 
-def cost_usd(model_id: str, usage: Usage) -> Decimal:
-    """Exact cost in USD: each kind of token times its price per million."""
+def cost_usd(model_id: str, usage: Usage, *, batch: bool = False) -> Decimal:
+    """Exact cost in USD: each kind of token times its price per million (halved in a batch)."""
     model = get_model(model_id)
     prices = model.prices
     if (
@@ -52,4 +54,5 @@ def cost_usd(model_id: str, usage: Usage) -> Decimal:
         + usage.cache_write_5m_input_tokens * prices.cache_write_5m
         + usage.cache_write_1h_input_tokens * prices.cache_write_1h
     )
-    return total / _PER_MILLION
+    cost = total / _PER_MILLION
+    return cost * BATCH_DISCOUNT if batch else cost
