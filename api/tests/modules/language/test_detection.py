@@ -37,6 +37,9 @@ def test_polish_text_is_polish(text: str) -> None:
             id="cv-sentence",
         ),
         pytest.param("He studied in Katowice and Łódź.", id="polish-place-names"),
+        pytest.param("Have we co-authored anything w/ Jane?", id="we-co-w-in-english"),
+        pytest.param("Has Kim worked with him?", id="kim-as-a-name"),
+        pytest.param("Kim is a co-founder of the company", id="kim-and-co"),
     ],
 )
 def test_english_text_is_english(text: str) -> None:
