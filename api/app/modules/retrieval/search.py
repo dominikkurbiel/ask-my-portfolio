@@ -143,8 +143,6 @@ async def search_chunks(
 
 async def _skipped_document_ids(session: AsyncSession, language: Language | None) -> list[int]:
     """Ids of the documents to leave out for `language`: the other version of a translated file."""
-    if language is None:
-        return []
     rows = (
         await session.execute(select(DocumentRecord.id, DocumentRecord.source, DocumentRecord.path))
     ).all()

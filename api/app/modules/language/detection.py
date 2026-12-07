@@ -2,7 +2,7 @@
 
 A small heuristic, not a general language detector: it counts common function words of each
 language, plus Polish diacritics, and returns None whenever the text gives no clear signal
-(a list of technologies, a name, dates). Callers treat None as "don't act on it".
+(a list of technologies, a name, dates).
 """
 
 import re
@@ -25,26 +25,17 @@ _POLISH = frozenset(
         "była",
         "było",
         "są",
-        "ma",
         "miał",
         "miała",
         "się",
         "nie",
         "tak",
-        "na",
-        "w",
-        "we",
-        "z",
-        "ze",
         "oraz",
         "dla",
         "jego",
         "jej",
         "przy",
-        "od",
-        "po",
         "że",
-        "co",
         "gdzie",
         "kiedy",
         "który",
@@ -53,7 +44,6 @@ _POLISH = frozenset(
         "także",
         "również",
         "ten",
-        "ta",
         "też",
         "ale",
         "lub",
@@ -61,6 +51,30 @@ _POLISH = frozenset(
         "nad",
         "pod",
         "przez",
+        "opowiedz",
+        "powiedz",
+        "ile",
+        "kim",
+        "czym",
+        "czego",
+        "mi",
+    ]
+)
+# Short Polish words that also turn up in English text ("MA degree", "w/ React", "Co-op"):
+# one of them alone decides nothing, two or more count as a Polish signal.
+_WEAK_POLISH = frozenset(
+    [
+        "ma",
+        "w",
+        "we",
+        "z",
+        "ze",
+        "na",
+        "od",
+        "po",
+        "co",
+        "ta",
+        "o",
     ]
 )
 _ENGLISH = frozenset(
@@ -117,12 +131,16 @@ _WORD = re.compile(r"[^\W\d_]+")
 
 def detect_language(text: str) -> Language | None:
     """The language with more signals in `text` ("pl" or "en"), or None on a tie."""
-    polish = english = 0
+    polish = weak = english = 0
     for word in _WORD.findall(text.casefold()):
         if word in _POLISH or any(char in _POLISH_LETTERS for char in word):
             polish += 1
+        elif word in _WEAK_POLISH:
+            weak += 1
         elif word in _ENGLISH:
             english += 1
+    if polish or weak >= 2:
+        polish += weak
     if polish > english:
         return "pl"
     if english > polish:
