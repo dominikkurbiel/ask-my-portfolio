@@ -7,12 +7,14 @@ from fastembed import TextEmbedding
 from numpy.typing import NDArray
 
 from app.modules.embeddings.port import Vector
+from app.modules.embeddings.providers.prompts import prompts_for
 
 
 class FastEmbedEmbedder:
     """Local embedding model run with fastembed (ONNX on CPU): no API key, no per-call cost.
 
     The model (hundreds of MB) is downloaded and loaded on first use, not at import time.
+    Texts are wrapped in the prompts the model was trained with (see prompts.py).
     Embedding is CPU-bound and blocking, so it runs in a worker thread: the event loop keeps
     serving other requests meanwhile.
     """
@@ -20,6 +22,7 @@ class FastEmbedEmbedder:
     def __init__(self, model_name: str, cache_dir: Path | None = None) -> None:
         self._model_name = model_name
         self._dimensions = _supported_dimensions(model_name)
+        self._prompts = prompts_for(model_name)
         self._cache_dir = cache_dir
         self._model: TextEmbedding | None = None
         self._lock = asyncio.Lock()
@@ -36,11 +39,13 @@ class FastEmbedEmbedder:
         if not texts:
             return []
         model = await self._loaded_model()
-        return await asyncio.to_thread(lambda: _to_vectors(model.passage_embed(list(texts))))
+        prompted = [self._prompts.document(text) for text in texts]
+        return await asyncio.to_thread(lambda: _to_vectors(model.passage_embed(prompted)))
 
     async def embed_query(self, text: str) -> Vector:
         model = await self._loaded_model()
-        vectors = await asyncio.to_thread(lambda: _to_vectors(model.query_embed(text)))
+        prompted = self._prompts.query(text)
+        vectors = await asyncio.to_thread(lambda: _to_vectors(model.query_embed(prompted)))
         return vectors[0]
 
     async def _loaded_model(self) -> TextEmbedding:
