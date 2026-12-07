@@ -404,3 +404,11 @@ def test_the_same_fact_twice_is_rejected(tmp_path: Path) -> None:
 
     assert "facts" in message
     assert "led a team" in message.casefold()
+
+
+@pytest.mark.parametrize("field", ["facts", "must_not"])
+def test_an_entry_with_a_line_break_is_rejected(tmp_path: Path, field: str) -> None:
+    # Each entry is one bullet line in the judge's prompt; a line break would split it
+    message = load_error(tmp_path, fact_case(**{field: ["led a team\nof four"]}))
+
+    assert field in message
