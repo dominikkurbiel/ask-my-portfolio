@@ -29,7 +29,11 @@ class FastEmbedEmbedder:
 
     @property
     def model_name(self) -> str:
-        return self._model_name
+        """The model, plus a fingerprint of its prompts when it has any (see prompts.py)."""
+        fingerprint = self._prompts.fingerprint
+        return (
+            self._model_name if fingerprint is None else f"{self._model_name}#prompts-{fingerprint}"
+        )
 
     @property
     def dimensions(self) -> int:
