@@ -313,6 +313,8 @@ def _failed(runs: Sequence[CaseRun]) -> list[str]:
 def _quote(text: str) -> list[str]:
     if len(text) > MAX_QUOTED_CHARS:
         text = text[:MAX_QUOTED_CHARS] + "…"
+    # Model output is untrusted: no image or HTML tag a markdown previewer would load
+    text = text.replace("![", "!\\[").replace("<", "&lt;")
     return [f"> {line}".rstrip() for line in text.splitlines() or [""]]
 
 
