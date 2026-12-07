@@ -7,7 +7,7 @@ from app.modules.auth.providers.fake import FakeGitHubOAuth
 from app.modules.auth.providers.github import GitHubOAuth
 from app.modules.auth.redirects import DEFAULT_ADMIN_PATH, safe_admin_redirect
 from app.modules.auth.router import require_admin, router
-from app.modules.auth.service import AdminIdentity
+from app.modules.auth.service import AdminIdentity, start_session
 from app.modules.auth.sessions import SESSION_TTL, is_session_active, session_expires_at
 from app.modules.auth.tokens import (
     hash_session_token,
@@ -36,4 +36,5 @@ __all__ = [
     "router",
     "safe_admin_redirect",
     "session_expires_at",
+    "start_session",
 ]
