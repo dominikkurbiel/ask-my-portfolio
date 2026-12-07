@@ -1,6 +1,7 @@
 """Auth: admin sign-in with GitHub OAuth, and admin sessions."""
 
 from app.modules.auth.access import is_admin
+from app.modules.auth.models import AdminSessionRecord
 from app.modules.auth.port import GitHubOAuthPort, GitHubUser, OAuthError
 from app.modules.auth.providers.fake import FakeGitHubOAuth
 from app.modules.auth.providers.github import GitHubOAuth
@@ -16,6 +17,7 @@ from app.modules.auth.tokens import (
 __all__ = [
     "DEFAULT_ADMIN_PATH",
     "SESSION_TTL",
+    "AdminSessionRecord",
     "FakeGitHubOAuth",
     "GitHubOAuth",
     "GitHubOAuthPort",
