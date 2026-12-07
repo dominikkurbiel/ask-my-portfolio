@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./adminMe";
 export * from "./chatRequest";
 export * from "./feedbackRequest";
 export * from "./healthResponse";

@@ -6,6 +6,8 @@ from app.modules.auth.port import GitHubOAuthPort, GitHubUser, OAuthError
 from app.modules.auth.providers.fake import FakeGitHubOAuth
 from app.modules.auth.providers.github import GitHubOAuth
 from app.modules.auth.redirects import DEFAULT_ADMIN_PATH, safe_admin_redirect
+from app.modules.auth.router import require_admin, router
+from app.modules.auth.service import AdminIdentity
 from app.modules.auth.sessions import SESSION_TTL, is_session_active, session_expires_at
 from app.modules.auth.tokens import (
     hash_session_token,
@@ -17,6 +19,7 @@ from app.modules.auth.tokens import (
 __all__ = [
     "DEFAULT_ADMIN_PATH",
     "SESSION_TTL",
+    "AdminIdentity",
     "AdminSessionRecord",
     "FakeGitHubOAuth",
     "GitHubOAuth",
@@ -29,6 +32,8 @@ __all__ = [
     "new_oauth_state",
     "new_session_token",
     "oauth_state_matches",
+    "require_admin",
+    "router",
     "safe_admin_redirect",
     "session_expires_at",
 ]

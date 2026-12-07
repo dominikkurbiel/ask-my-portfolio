@@ -1,6 +1,30 @@
 {
   "components": {
     "schemas": {
+      "AdminMe": {
+        "properties": {
+          "github_user_id": {
+            "title": "Github User Id",
+            "type": "integer"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "session_expires_at": {
+            "format": "date-time",
+            "title": "Session Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "login",
+          "github_user_id",
+          "session_expires_at"
+        ],
+        "title": "AdminMe",
+        "type": "object"
+      },
       "ChatRequest": {
         "properties": {
           "question": {
@@ -148,6 +172,44 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "signOut",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "End the admin session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "operationId": "getCurrentAdmin",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMe"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          }
+        },
+        "summary": "The signed-in admin",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/chat": {
       "post": {
         "operationId": "chat",
