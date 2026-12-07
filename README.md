@@ -119,11 +119,12 @@ Results on my real CV (33 cases, private set, December 2026):
 | `embeddinggemma-300m` (trained for retrieval, half the RAM) | 17/22 | — | |
 | One topic per CV section | 20/22 | 22/33 | facts recall 0.83 |
 | Prompt and profile fixes (longer overviews, career summary in the profile) | 20/22 | 25/33 | facts recall 0.91 |
-| Polish translation of the content, searched for Polish questions | 20/22 | **27/33 (82%)** | 100% answered in the question's language (was 62% on Polish questions) |
+| Polish translation of the content, searched for Polish questions | 20/22 | 27/33 (82%) | 100% answered in the question's language (was 62% on Polish questions) |
+| Embedding prompts the model was trained with (`task: search result \| query: ...`) | 21/22 (MRR 0.83, was 0.73) | **29/33 (88%)** | facts recall 0.95 |
 
-Model comparison on the same set: Claude Sonnet 5.5 also passes 27/33 but costs about 18× more per
-answer ($0.0054 vs $0.0003) and is slower (2.1 s vs 1.4 s median), so Claude Haiku 5.5 stays the
-default.
+Model comparison on the same set (before the last two rows): Claude Sonnet 5.5 passed 27/33 where
+Haiku passed 25/33, but costs about 18× more per answer ($0.0054 vs $0.0003) and is slower (2.1 s vs
+1.4 s median), so Claude Haiku 5.5 stays the default; better retrieval closed the gap instead.
 
 ## Project structure
 
