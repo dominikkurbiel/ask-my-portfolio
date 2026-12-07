@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.answering.prompt import DEFAULT_MAX_TOKENS, build_request
 from app.modules.embeddings import Embedder
+from app.modules.language import detect_language
 from app.modules.llm import (
     DEFAULT_MODEL,
     CitationDelta,
@@ -90,7 +91,15 @@ async def prepare_answer(
 ) -> PreparedAnswer:
     """The database part: retrieve the chunks and build the request. Fast (milliseconds)."""
     # Pinned chunks (e.g. the CV's summary) are always sent, on top of the `limit` best matches
-    results = await search_chunks(session, embedder, question, limit=limit, include_pinned=True)
+    # In the question's language: a Polish question reads the Polish translation of a file
+    results = await search_chunks(
+        session,
+        embedder,
+        question,
+        limit=limit,
+        include_pinned=True,
+        language=detect_language(question),
+    )
     request = build_request(
         question,
         results,

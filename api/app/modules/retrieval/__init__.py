@@ -8,6 +8,7 @@ from app.modules.retrieval.search import (
     SearchResult,
     search_chunks,
 )
+from app.modules.retrieval.translations import skipped_translations
 
 __all__ = [
     "DEFAULT_LIMIT",
@@ -16,4 +17,5 @@ __all__ = [
     "SearchResult",
     "debug_router",
     "search_chunks",
+    "skipped_translations",
 ]
