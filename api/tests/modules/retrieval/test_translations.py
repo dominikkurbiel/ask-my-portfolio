@@ -11,10 +11,11 @@ from app.modules.retrieval import skipped_translations
 CONTENT = "content"
 
 
-def test_nothing_is_skipped_when_the_language_is_unknown() -> None:
-    documents = [(CONTENT, "cv.md"), (CONTENT, "cv.pl.md")]
+def test_unknown_language_reads_the_originals_only() -> None:
+    # Both versions would fill the results with the same facts twice
+    documents = [(CONTENT, "cv.md"), (CONTENT, "cv.pl.md"), (CONTENT, "about.pl.md")]
 
-    assert skipped_translations(documents, None) == set()
+    assert skipped_translations(documents, None) == {(CONTENT, "cv.pl.md")}
 
 
 def test_polish_question_skips_an_english_file_that_has_a_polish_version() -> None:

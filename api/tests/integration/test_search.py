@@ -910,13 +910,13 @@ async def test_english_search_skips_the_polish_version(session: AsyncSession) ->
     assert [result.content for result in results] == ["english cv"]
 
 
-async def test_search_without_a_language_uses_every_file(session: AsyncSession) -> None:
-    await add_document(session, path="cv.md", chunks=[("english cv", at_similarity(0.9))])
-    await add_document(session, path="cv.pl.md", chunks=[("polskie cv", at_similarity(0.5))])
+async def test_search_without_a_language_reads_the_originals(session: AsyncSession) -> None:
+    await add_document(session, path="cv.md", chunks=[("english cv", at_similarity(0.5))])
+    await add_document(session, path="cv.pl.md", chunks=[("polskie cv", at_similarity(0.9))])
 
     results = await search_chunks(session, StubEmbedder(), QUERY)
 
-    assert [result.content for result in results] == ["english cv", "polskie cv"]
+    assert [result.content for result in results] == ["english cv"]
 
 
 async def test_polish_search_pins_only_the_polish_profile(session: AsyncSession) -> None:

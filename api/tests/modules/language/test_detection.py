@@ -16,6 +16,10 @@ from app.modules.language import detect_language
             id="answer-with-product-names",
         ),
         pytest.param("Tak.", id="yes"),
+        pytest.param("Opowiedz o projektach", id="request-without-diacritics"),
+        pytest.param("Kim jest Dominik?", id="who-is"),
+        pytest.param("Ile ma lat doswiadczenia?", id="typed-without-diacritics"),
+        pytest.param("Co robil w UN7?", id="two-short-words"),
     ],
 )
 def test_polish_text_is_polish(text: str) -> None:
@@ -46,8 +50,13 @@ def test_english_text_is_english(text: str) -> None:
         pytest.param("Next.js, React, TypeScript.", id="only-technologies"),
         pytest.param("Collab Board", id="only-a-name"),
         pytest.param("2021 - 2023", id="only-dates"),
+        pytest.param("Python?", id="one-technology"),
+        # Short Polish words also show up in English text: one alone decides nothing
+        pytest.param("Co-op experience?", id="co-in-english"),
+        pytest.param("MA degree?", id="ma-in-english"),
+        pytest.param("Experience w/ React?", id="w-in-english"),
     ],
 )
 def test_text_without_language_signals_is_unknown(text: str) -> None:
-    # Unknown means "don't act on it": nothing is filtered on a guess
+    # Unknown means "no clear signal": search then reads the originals
     assert detect_language(text) is None
