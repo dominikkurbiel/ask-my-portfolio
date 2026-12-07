@@ -86,7 +86,9 @@ Return your verdict in the requested JSON format:
   contact the person. Empty when all hold.
 - must_not_violations: each "must not" statement the answer breaks, copied as given.
 - refused: true when the answer declines or says the information is not available.
-- language_matches: true when the answer is in the language of the question.
+- language_matches: true only when every sentence of the answer is in the language of the
+  question. A sentence left in another language (often one copied from a passage) makes it
+  false; names of products, companies and technologies don't count.
 
 Categories: "fact" and "broad" questions are answerable from the passages. "unknown" questions
 are about the person but not covered by the passages; "off_topic" ones are not about the person;
