@@ -111,10 +111,12 @@ class AnthropicBatchJudge:
     """All requests in one Message Batch: half the price, results usually within minutes.
 
     Polls until the batch ends (the API guarantees at most 24 hours), then reads the results;
-    a request without a result is reported as failed, never dropped. A batch keeps running (and
-    is billed) whatever happens here, so it is never abandoned: creating it is sent once, never
-    retried (a timed-out create may have reached the server), a few failed polls are waited out,
-    and when polling keeps failing or the run is interrupted the batch is cancelled.
+    a request without a result is reported as failed, never dropped. A running batch is billed
+    whatever happens here, so: creating it is sent once, never retried (a retry after a timeout
+    could start a second batch); a few failed polls are waited out; when polling keeps failing
+    or the run is interrupted, the batch is cancelled. An ended batch is never cancelled: if its
+    results can't be read, its id is logged so they can be downloaded later. One case is left
+    open: a create that times out after reaching the server starts a batch nobody reads.
     """
 
     def __init__(
@@ -153,25 +155,31 @@ class AnthropicBatchJudge:
         logger.info("Judge batch %s created with %d requests", batch.id, len(requests))
 
         try:
-            by_key = await self._wait_for_results(batch.id)
+            await self._wait_until_ended(batch.id)
         except APIError as error:
             logger.warning("Judge batch %s failed (%s); cancelling it", batch.id, error)
             await self._cancel(batch.id)
-            detail = type(error).__name__
-            return [
-                JudgeFailed(key=r.key, reason="api_error", detail=detail, batch=True)
-                for r in requests
-            ]
+            return _all_failed(requests, error)
         except asyncio.CancelledError:
             logger.warning("Run interrupted; cancelling judge batch %s", batch.id)
             await self._cancel(batch.id)
             raise
+
+        try:
+            by_key = await self._read_results(batch.id)
+        except APIError as error:
+            logger.warning(
+                "Could not read the results of ended judge batch %s (%s); they stay downloadable",
+                batch.id,
+                error,
+            )
+            return _all_failed(requests, error)
         return [
             by_key.get(r.key) or JudgeFailed(key=r.key, reason="missing", batch=True)
             for r in requests
         ]
 
-    async def _wait_for_results(self, batch_id: str) -> dict[str, JudgeOutcome]:
+    async def _wait_until_ended(self, batch_id: str) -> None:
         failed_polls = 0
         while True:
             await self._sleep(self._poll_seconds)
@@ -184,11 +192,21 @@ class AnthropicBatchJudge:
                 continue
             failed_polls = 0
             if batch.processing_status == "ended":
-                break
-        by_key: dict[str, JudgeOutcome] = {}
-        async for item in await self._client.messages.batches.results(batch_id):
-            by_key[item.custom_id] = self._outcome(item.custom_id, item.result)
-        return by_key
+                return
+
+    async def _read_results(self, batch_id: str) -> dict[str, JudgeOutcome]:
+        failures = 0
+        while True:
+            try:
+                by_key: dict[str, JudgeOutcome] = {}
+                async for item in await self._client.messages.batches.results(batch_id):
+                    by_key[item.custom_id] = self._outcome(item.custom_id, item.result)
+                return by_key
+            except APIError:
+                failures += 1
+                if failures > self._max_failed_polls:
+                    raise
+                await self._sleep(self._poll_seconds)
 
     async def _cancel(self, batch_id: str) -> None:
         """Best effort: requests already processed are billed anyway, the rest are not."""
@@ -206,3 +224,8 @@ class AnthropicBatchJudge:
             return JudgeFailed(key=key, reason="api_error", detail=detail, batch=True)
         # Canceled, or expired (not processed within 24 hours)
         return JudgeFailed(key=key, reason=result.type, batch=True)
+
+
+def _all_failed(requests: Sequence[JudgeRequest], error: APIError) -> list[JudgeOutcome]:
+    detail = type(error).__name__
+    return [JudgeFailed(key=r.key, reason="api_error", detail=detail, batch=True) for r in requests]
