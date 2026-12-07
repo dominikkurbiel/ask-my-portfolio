@@ -303,7 +303,7 @@ def _failed(runs: Sequence[CaseRun]) -> list[str]:
             f"Question: {run.case.question}",
             "",
         ]
-        lines += [f"- {reason}" for reason in failure_reasons(run)]
+        lines += [f"- {_inert(' '.join(reason.split()))}" for reason in failure_reasons(run)]
         if run.answer is not None:
             lines += ["", *_quote(run.answer.text)]
         lines.append("")
@@ -313,11 +313,15 @@ def _failed(runs: Sequence[CaseRun]) -> list[str]:
 def _quote(text: str) -> list[str]:
     if len(text) > MAX_QUOTED_CHARS:
         text = text[:MAX_QUOTED_CHARS] + "…"
-    # Model output is untrusted: no image or HTML tag a markdown previewer would load
-    text = text.replace("![", "!\\[").replace("<", "&lt;")
-    return [f"> {line}".rstrip() for line in text.splitlines() or [""]]
+    return [f"> {line}".rstrip() for line in _inert(text).splitlines() or [""]]
+
+
+def _inert(text: str) -> str:
+    """Model output (answers, the judge's reasons) is untrusted: no image or HTML tag a
+    markdown previewer would load."""
+    return text.replace("![", "!\\[").replace("<", "&lt;")
 
 
 def _errors(runs: Sequence[CaseRun]) -> list[str]:
     errors = [run for run in runs if run.score is None]
-    return [f"- {run.key}: {run.error}" for run in errors] or ["None."]
+    return [f"- {run.key}: {_inert(str(run.error))}" for run in errors] or ["None."]
