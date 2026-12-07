@@ -6,7 +6,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import DateTime, Numeric, String, Text, Uuid, func
+from sqlalchemy import DateTime, ForeignKey, Numeric, String, Text, Uuid, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -47,6 +47,13 @@ class LLMRequestRecord(Base):
         DateTime(timezone=True), server_default=func.now(), index=True
     )
     origin: Mapped[str] = mapped_column(String(20), server_default=RequestOrigin.CHAT.value)
+    # The visitor's chat this question was asked in; None for eval calls and older rows.
+    # Indexed: the admin panel reads a conversation's questions. A foreign key by table name,
+    # so telemetry doesn't import the conversations module. SET NULL: deleting a conversation
+    # keeps its costs in the log (the daily budget and cost reports still count them).
+    conversation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), index=True
+    )
     # The input: a visitor's question, or the prompt of a call that isn't a visitor's answer
     question: Mapped[str] = mapped_column(Text)
     model: Mapped[str] = mapped_column(String(100))
