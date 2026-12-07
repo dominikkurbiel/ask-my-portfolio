@@ -284,11 +284,17 @@ class FlakyBatchApi(FakeBatchApi):
     """FakeBatchApi whose create or poll calls fail with a server error a number of times."""
 
     def __init__(
-        self, results: list[dict[str, object]], *, failed_creates: int = 0, failed_polls: int = 0
+        self,
+        results: list[dict[str, object]],
+        *,
+        failed_creates: int = 0,
+        failed_polls: int = 0,
+        failed_results: int = 0,
     ) -> None:
         super().__init__(results, polls=0)
         self.failed_creates = failed_creates
         self.failed_polls = failed_polls
+        self.failed_results = failed_results
         self.creates = 0
         self.canceled = False
 
@@ -304,6 +310,9 @@ class FlakyBatchApi(FakeBatchApi):
             return httpx.Response(200, json=batch_json("canceling"))
         if path == f"/v1/messages/batches/{BATCH_ID}" and self.failed_polls > 0:
             self.failed_polls -= 1
+            return server_error
+        if path == f"/v1/messages/batches/{BATCH_ID}/results" and self.failed_results > 0:
+            self.failed_results -= 1
             return server_error
         return super().__call__(http_request)
 
@@ -346,6 +355,28 @@ async def test_batch_judge_cancels_the_batch_when_polling_keeps_failing() -> Non
     (outcome,) = await judge.judge_all([request("a_r0")])
 
     assert api.canceled
+    assert outcome == JudgeFailed(
+        key="a_r0", reason="api_error", detail="InternalServerError", batch=True
+    )
+
+
+async def test_batch_judge_retries_reading_the_results_of_an_ended_batch() -> None:
+    api = FlakyBatchApi([succeeded("a_r0")], failed_results=3)
+    judge = AnthropicBatchJudge(client_for(api), model=MODEL, sleep=no_sleep)
+
+    (outcome,) = await judge.judge_all([request("a_r0")])
+
+    assert isinstance(outcome, Judged)
+
+
+async def test_batch_judge_does_not_cancel_an_ended_batch_whose_results_fail() -> None:
+    # The batch is done and paid for: its results stay downloadable by id, nothing to cancel
+    api = FlakyBatchApi([succeeded("a_r0")], failed_results=100)
+    judge = AnthropicBatchJudge(client_for(api), model=MODEL, sleep=no_sleep)
+
+    (outcome,) = await judge.judge_all([request("a_r0")])
+
+    assert not api.canceled
     assert outcome == JudgeFailed(
         key="a_r0", reason="api_error", detail="InternalServerError", batch=True
     )
