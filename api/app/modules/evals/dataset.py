@@ -45,7 +45,10 @@ class CaseLanguage(StrEnum):
 
 
 # Strict: a number in the YAML (question: 42) is an error, not silently turned into text
-_Text = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)]
+# One line: each entry is a bullet in the judge's prompt
+_Line = Annotated[
+    str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, pattern=r"^[^\r\n]*$")
+]
 # Ids become batch request ids, "<id>_r<rep>", which the Batch API limits to 64 characters
 MAX_ID_CHARS = 60
 _Id = Annotated[
@@ -69,8 +72,8 @@ class EvalCase(BaseModel):
     question: _Question
     category: Category
     language: CaseLanguage
-    facts: tuple[_Text, ...] = ()
-    must_not: tuple[_Text, ...] = ()
+    facts: tuple[_Line, ...] = ()
+    must_not: tuple[_Line, ...] = ()
 
     @model_validator(mode="after")
     def _facts_match_category(self) -> Self:
