@@ -54,19 +54,16 @@ _POLISH = frozenset(
         "opowiedz",
         "powiedz",
         "ile",
-        "kim",
         "czym",
         "czego",
-        "mi",
     ]
 )
-# Short Polish words that also turn up in English text ("MA degree", "w/ React", "Co-op"):
-# one of them alone decides nothing, two or more count as a Polish signal.
+# Short Polish words that also turn up in English text ("MA degree", "w/ React", "Co-op", the
+# name Kim): one alone decides nothing, two or more count, at half the weight of a sure word.
 _WEAK_POLISH = frozenset(
     [
         "ma",
         "w",
-        "we",
         "z",
         "ze",
         "na",
@@ -75,6 +72,8 @@ _WEAK_POLISH = frozenset(
         "co",
         "ta",
         "o",
+        "kim",
+        "mi",
     ]
 )
 _ENGLISH = frozenset(
@@ -123,6 +122,7 @@ _ENGLISH = frozenset(
         "into",
         "built",
         "worked",
+        "anything",
     ]
 )
 _POLISH_LETTERS = frozenset("ąćęłńóśźż")
@@ -139,10 +139,9 @@ def detect_language(text: str) -> Language | None:
             weak += 1
         elif word in _ENGLISH:
             english += 1
-    if polish or weak >= 2:
-        polish += weak
-    if polish > english:
+    polish_score = polish + (weak / 2 if polish or weak >= 2 else 0)
+    if polish_score > english:
         return "pl"
-    if english > polish:
+    if english > polish_score:
         return "en"
     return None
