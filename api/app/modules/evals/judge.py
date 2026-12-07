@@ -99,8 +99,10 @@ says it doesn't know, and invents nothing.
 
 def build_judge_prompt(item: JudgeInput) -> JudgePrompt:
     case = item.case
-    facts = "\n".join(f"- {_escape(fact)}" for fact in case.facts) or "(none)"
-    must_not = "\n".join(f"- {_escape(entry)}" for entry in case.must_not) or "(none)"
+    # Facts and must-not entries are trusted dataset text outside any tag, shown as written:
+    # the judge copies each fact back, and scoring compares the copy with the dataset
+    facts = "\n".join(f"- {fact}" for fact in case.facts) or "(none)"
+    must_not = "\n".join(f"- {entry}" for entry in case.must_not) or "(none)"
     passages = (
         "\n".join(
             f'<passage title="{_escape(p.title)}">\n{_escape(p.text)}\n</passage>'
