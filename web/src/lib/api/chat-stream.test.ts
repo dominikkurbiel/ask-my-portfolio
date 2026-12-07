@@ -319,6 +319,39 @@ describe("toChatEvent", () => {
   });
 });
 
+describe("toChatEvent: conversation", () => {
+  it("maps a conversation event to its id", () => {
+    const event = toChatEvent({ event: "conversation", data: '{"conversation_id":"abc"}' });
+
+    expect(event).toEqual({ type: "conversation", conversationId: "abc" });
+  });
+
+  it("maps a conversation event with a UUID id", () => {
+    const id = "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+
+    const event = toChatEvent({
+      event: "conversation",
+      data: JSON.stringify({ conversation_id: id }),
+    });
+
+    expect(event).toEqual({ type: "conversation", conversationId: id });
+  });
+
+  it.each<[string, string]>([
+    ["no conversation id", "{}"],
+    ["a numeric conversation id", '{"conversation_id":42}'],
+    ["a null conversation id", '{"conversation_id":null}'],
+    ["a payload that is not an object", '"abc"'],
+    ["a null payload", "null"],
+    ["malformed JSON", '{"conversation_id":'],
+  ])("turns a conversation event with %s into an invalid_response error", (_, data) => {
+    expect(toChatEvent({ event: "conversation", data })).toEqual({
+      type: "error",
+      code: "invalid_response",
+    });
+  });
+});
+
 // --- streamChat -------------------------------------------------------------
 
 type FetchCall = { input: unknown; init: RequestInit | undefined };
@@ -377,6 +410,54 @@ describe("streamChat", () => {
     expect(String(call?.input)).toBe("/api/chat");
     expect(call?.init?.method).toBe("POST");
     expect(JSON.parse(String(call?.init?.body))).toEqual({ question: "What does Jane Doe do?" });
+  });
+
+  it("sends the conversation id when continuing a conversation", async () => {
+    const { fetch, calls } = fakeFetch(() => sseResponse([DONE]));
+
+    await collect(streamChat("And before Acme?", { fetch, conversationId: "abc" }));
+
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      question: "And before Acme?",
+      conversation_id: "abc",
+    });
+  });
+
+  it("leaves the conversation id out when it is null", async () => {
+    const { fetch, calls } = fakeFetch(() => sseResponse([DONE]));
+
+    await collect(streamChat("Hi", { fetch, conversationId: null }));
+
+    const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
+    expect(body).toEqual({ question: "Hi" });
+    expect(Object.keys(body)).not.toContain("conversation_id");
+  });
+
+  it("leaves the conversation id out when it is not given", async () => {
+    const { fetch, calls } = fakeFetch(() => sseResponse([DONE]));
+
+    await collect(streamChat("Hi", { fetch }));
+
+    const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
+    expect(Object.keys(body)).not.toContain("conversation_id");
+  });
+
+  it("yields the conversation event before the answer", async () => {
+    const { fetch } = fakeFetch(() =>
+      sseResponse([
+        sse("conversation", { conversation_id: "abc" }),
+        sse("text", { text: "Jane" }),
+        DONE,
+      ]),
+    );
+
+    const events = await collect(streamChat("Hi", { fetch }));
+
+    expect(events).toEqual([
+      { type: "conversation", conversationId: "abc" },
+      { type: "text", text: "Jane" },
+      { type: "done", sources: [], stopReason: "end_turn", requestId: null },
+    ]);
   });
 
   it("asks for an event stream with a JSON body", async () => {

@@ -48,6 +48,10 @@ describe("initialChatState", () => {
     expect(initialChatState.messages).toEqual([]);
     expect(isStreaming(initialChatState)).toBe(false);
   });
+
+  it("has no conversation id", () => {
+    expect(initialChatState.conversationId).toBeNull();
+  });
 });
 
 describe("asked", () => {
@@ -356,6 +360,7 @@ function answered(id: string, stopReason = "end_turn"): ChatAction[] {
 // For states the reducer can't reach by itself (e.g. a streaming answer that already has an id)
 function stateWith(overrides: Partial<AssistantMessage>): ChatState {
   return {
+    conversationId: null,
     messages: [
       { id: "1:question", role: "user", text: "What does Jane Doe do?" },
       {
@@ -600,5 +605,207 @@ describe("feedback", () => {
     expect(before).toEqual(snapshot);
     expect(feedbackOf(after, "1:answer")).toEqual({ rating: "up", sending: null, failed: true });
     expect(feedbackOf(after, "2:answer")).toEqual({ rating: "down", sending: null, failed: false });
+  });
+});
+
+// --- conversation id, reset and restore ----------------------------------------
+
+const CONVERSATION_ID = "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+const OTHER_CONVERSATION_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+
+function conversation(conversationId: string): ChatAction {
+  return received({ type: "conversation", conversationId });
+}
+
+describe("received conversation", () => {
+  it("sets the conversation id while an answer is streaming", () => {
+    const state = run([asked("1"), conversation(CONVERSATION_ID)]);
+
+    expect(state.conversationId).toBe(CONVERSATION_ID);
+  });
+
+  it("leaves the messages unchanged (same array)", () => {
+    const streaming = run([asked("1"), received({ type: "text", text: "Jane" })]);
+
+    const state = chatReducer(streaming, conversation(CONVERSATION_ID));
+
+    expect(state.messages).toBe(streaming.messages);
+    expect(isStreaming(state)).toBe(true);
+  });
+
+  it("sets the conversation id when no answer is streaming", () => {
+    const finished = run([asked("1"), done()]);
+
+    const state = chatReducer(finished, conversation(CONVERSATION_ID));
+
+    expect(state.conversationId).toBe(CONVERSATION_ID);
+    expect(state.messages).toBe(finished.messages);
+  });
+
+  it("sets the conversation id on an empty chat", () => {
+    const state = chatReducer(initialChatState, conversation(CONVERSATION_ID));
+
+    expect(state).toEqual({ messages: [], conversationId: CONVERSATION_ID });
+  });
+
+  it("replaces the id with a later one", () => {
+    const state = run([
+      asked("1"),
+      conversation(CONVERSATION_ID),
+      done(),
+      asked("2"),
+      conversation(OTHER_CONVERSATION_ID),
+    ]);
+
+    expect(state.conversationId).toBe(OTHER_CONVERSATION_ID);
+  });
+
+  it("does not mutate the previous state", () => {
+    const before = deepFreeze(run([asked("1")]));
+    const snapshot = structuredClone(before);
+
+    chatReducer(before, conversation(CONVERSATION_ID));
+
+    expect(before).toEqual(snapshot);
+  });
+});
+
+describe("conversation id across other actions", () => {
+  const withId = (): ChatState =>
+    run([asked("1"), conversation(CONVERSATION_ID), ...answered("1").slice(1)]);
+
+  it("keeps the id when a new question is asked", () => {
+    const state = chatReducer(withId(), asked("2", "Where does Jane live?"));
+
+    expect(state.conversationId).toBe(CONVERSATION_ID);
+    expect(isStreaming(state)).toBe(true);
+  });
+
+  it("keeps the id through text, citations and done", () => {
+    const state = run(
+      [
+        asked("2"),
+        received({ type: "text", text: "Jane" }),
+        received({ type: "citation", source: ACME, citedText: "Acme" }),
+        done("end_turn", [ACME], "req-2"),
+      ],
+      withId(),
+    );
+
+    expect(state.conversationId).toBe(CONVERSATION_ID);
+  });
+
+  it("keeps the id after an error", () => {
+    const state = run([asked("2"), received({ type: "error", code: "internal_error" })], withId());
+
+    expect(state.conversationId).toBe(CONVERSATION_ID);
+  });
+
+  it("keeps the id after a cancellation", () => {
+    const state = run([asked("2"), { type: "cancelled" }], withId());
+
+    expect(state.conversationId).toBe(CONVERSATION_ID);
+  });
+
+  it("keeps the id through rating an answer", () => {
+    const state = run(
+      [rated("1:answer", "up"), ratingSaved("1:answer", "up"), rated("1:answer", "down")],
+      withId(),
+    );
+
+    expect(state.conversationId).toBe(CONVERSATION_ID);
+    expect(feedbackOf(state, "1:answer")).toEqual({ rating: "up", sending: "down", failed: false });
+  });
+
+  it("keeps the id when a rating fails", () => {
+    const state = run([rated("1:answer", "up"), ratingFailed("1:answer", "up")], withId());
+
+    expect(state.conversationId).toBe(CONVERSATION_ID);
+  });
+});
+
+describe("reset", () => {
+  it("returns the initial state after a finished conversation", () => {
+    const finished = run([asked("1"), conversation(CONVERSATION_ID), ...answered("1").slice(1)]);
+
+    const state = chatReducer(finished, { type: "reset" });
+
+    expect(state).toBe(initialChatState);
+  });
+
+  it("returns the initial state while an answer is streaming", () => {
+    const streaming = run([asked("1"), conversation(CONVERSATION_ID)]);
+
+    const state = chatReducer(streaming, { type: "reset" });
+
+    expect(state).toBe(initialChatState);
+    expect(state.messages).toEqual([]);
+    expect(state.conversationId).toBeNull();
+  });
+
+  it("returns the initial state when the chat is already empty", () => {
+    expect(chatReducer(initialChatState, { type: "reset" })).toBe(initialChatState);
+  });
+
+  it("drops a conversation id that has no messages", () => {
+    const onlyId = chatReducer(initialChatState, conversation(CONVERSATION_ID));
+
+    expect(chatReducer(onlyId, { type: "reset" })).toBe(initialChatState);
+  });
+});
+
+describe("restored", () => {
+  const saved = (): ChatState => ({
+    ...stateWith({ feedback: { rating: "up", sending: null, failed: false } }),
+    conversationId: CONVERSATION_ID,
+  });
+
+  it("replaces an empty chat with the restored one", () => {
+    const restored = saved();
+
+    const state = chatReducer(initialChatState, { type: "restored", state: restored });
+
+    expect(state).toBe(restored);
+  });
+
+  it("replaces an empty chat that already has a conversation id", () => {
+    const onlyId = chatReducer(initialChatState, conversation(OTHER_CONVERSATION_ID));
+    const restored = saved();
+
+    const state = chatReducer(onlyId, { type: "restored", state: restored });
+
+    expect(state).toBe(restored);
+  });
+
+  it("restores an empty chat too", () => {
+    const state = chatReducer(initialChatState, { type: "restored", state: initialChatState });
+
+    expect(state).toEqual(initialChatState);
+  });
+
+  it("ignores a restore that arrives after the visitor already asked something", () => {
+    const asking = run([asked("9", "A brand new question")]);
+
+    const state = chatReducer(asking, { type: "restored", state: saved() });
+
+    expect(state).toBe(asking);
+  });
+
+  it("ignores a restore into a finished conversation", () => {
+    const finished = run([asked("1"), conversation(OTHER_CONVERSATION_ID), done()]);
+
+    const state = chatReducer(finished, { type: "restored", state: saved() });
+
+    expect(state).toBe(finished);
+    expect(state.conversationId).toBe(OTHER_CONVERSATION_ID);
+  });
+
+  it("lets the visitor continue the restored chat", () => {
+    const restored = chatReducer(initialChatState, { type: "restored", state: saved() });
+
+    const state = chatReducer(restored, asked("2", "Where does Jane live?"));
+
+    expect(state.messages).toHaveLength(4);
+    expect(state.conversationId).toBe(CONVERSATION_ID);
   });
 });
