@@ -5,6 +5,7 @@ import json
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
+from typing import cast
 
 import pytest
 
@@ -31,7 +32,7 @@ def _tampered(change: Change) -> str:
     text = encode_cursor(RequestCursor(created_at=CREATED_AT, id=TAMPER_ID))
     payload: object = json.loads(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)))
     assert isinstance(payload, dict)
-    fields: dict[str, object] = {str(k): v for k, v in payload.items()}  # pyright: ignore[reportUnknownVariableType]
+    fields = cast("dict[str, object]", payload)
     id_key = next(k for k, v in fields.items() if v == TAMPER_ID)
     time_key = next(k for k in fields if k != id_key)
     change(fields, id_key, time_key)
