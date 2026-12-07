@@ -22,15 +22,15 @@ from pydantic import ValidationError
 
 from app.modules.evals.judge import JUDGE_MAX_TOKENS, JUDGE_OUTPUT_SCHEMA, JudgeVerdict
 from app.modules.evals.port import Judged, JudgeFailed, JudgeOutcome, JudgeRequest
-from app.modules.llm import usage_from_anthropic
+from app.modules.llm import Effort, usage_from_anthropic
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_JUDGE_EFFORT = "low"
+DEFAULT_JUDGE_EFFORT: Effort = "low"
 
 
 def build_judge_params(
-    request: JudgeRequest, *, model: str, effort: str = DEFAULT_JUDGE_EFFORT
+    request: JudgeRequest, *, model: str, effort: Effort = DEFAULT_JUDGE_EFFORT
 ) -> MessageCreateParamsNonStreaming:
     """The Messages API arguments for one judge request.
 
@@ -82,12 +82,12 @@ class AnthropicJudge:
         client: AsyncAnthropic,
         *,
         model: str,
-        effort: str = DEFAULT_JUDGE_EFFORT,
+        effort: Effort = DEFAULT_JUDGE_EFFORT,
         concurrency: int = 4,
     ) -> None:
         self._client = client
         self._model = model
-        self._effort = effort
+        self._effort: Effort = effort
         self._slots = asyncio.Semaphore(concurrency)
 
     async def judge_all(self, requests: Sequence[JudgeRequest]) -> list[JudgeOutcome]:
@@ -122,14 +122,14 @@ class AnthropicBatchJudge:
         client: AsyncAnthropic,
         *,
         model: str,
-        effort: str = DEFAULT_JUDGE_EFFORT,
+        effort: Effort = DEFAULT_JUDGE_EFFORT,
         poll_seconds: float = 30.0,
         max_failed_polls: int = 5,
         sleep: Sleep = asyncio.sleep,
     ) -> None:
         self._client = client
         self._model = model
-        self._effort = effort
+        self._effort: Effort = effort
         self._poll_seconds = poll_seconds
         self._max_failed_polls = max_failed_polls
         self._sleep = sleep

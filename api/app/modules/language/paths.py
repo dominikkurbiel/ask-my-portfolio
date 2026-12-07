@@ -1,4 +1,8 @@
-"""A content file's language from its name: "cv.pl.md" is the Polish version of "cv.md"."""
+"""A content file's language from its name: "cv.pl.md" is the Polish version of "cv.md".
+
+The translation's name must match the original's exactly, case included: "cv.pl.md" pairs
+with "cv.md", not with "CV.md".
+"""
 
 from pathlib import PurePosixPath
 

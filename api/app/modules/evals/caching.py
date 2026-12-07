@@ -19,12 +19,12 @@ from app.modules.evals.port import (
     JudgeRequest,
     VerdictStore,
 )
-from app.modules.llm import Usage
+from app.modules.llm import Effort, Usage
 
 _NO_USAGE = Usage(input_tokens=0, output_tokens=0)
 
 
-def verdict_cache_key(prompt: JudgePrompt, *, model: str, effort: str) -> str:
+def verdict_cache_key(prompt: JudgePrompt, *, model: str, effort: Effort) -> str:
     """SHA-256 of everything that shapes a verdict.
 
     The parts are hashed as one JSON list, not glued together: "ab" + "c" and "a" + "bc"
@@ -42,7 +42,7 @@ class CachingJudge:
         *,
         store: VerdictStore,
         model: str,
-        effort: str,
+        effort: Effort,
         reuse: bool = True,
     ) -> None:
         """`reuse=False` judges everything afresh (e.g. to see how stable the judge is), but
@@ -50,7 +50,7 @@ class CachingJudge:
         self._inner = inner
         self._store = store
         self._model = model
-        self._effort = effort
+        self._effort: Effort = effort
         self._reuse = reuse
 
     async def judge_all(self, requests: Sequence[JudgeRequest]) -> list[JudgeOutcome]:
