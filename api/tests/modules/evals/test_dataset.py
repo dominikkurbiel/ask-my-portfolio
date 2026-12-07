@@ -380,3 +380,27 @@ def test_case_without_id_is_named_by_its_one_based_position(tmp_path: Path) -> N
 
     assert "case 3" in message
     assert "question" in message
+
+
+def test_an_id_of_60_characters_is_accepted(tmp_path: Path) -> None:
+    path = write_cases(tmp_path, fact_case(id="a" * 60))
+
+    (case,) = load_dataset(path)
+
+    assert case.id == "a" * 60
+
+
+def test_a_longer_id_is_rejected(tmp_path: Path) -> None:
+    # Ids become batch request ids ("<id>_r<rep>", at most 64 characters): a longer one would
+    # fail the judge batch after every answer has been paid for
+    message = load_error(tmp_path, fact_case(id="a" * 61))
+
+    assert "id" in message
+
+
+def test_the_same_fact_twice_is_rejected(tmp_path: Path) -> None:
+    # The judge would return it twice, and scoring rejects that verdict as invalid
+    message = load_error(tmp_path, fact_case(facts=["Led a team", "led a team "]))
+
+    assert "facts" in message
+    assert "led a team" in message.casefold()
