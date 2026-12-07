@@ -8,13 +8,16 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from app.modules.evals.dataset import ANSWERABLE, EvalCase
+from app.modules.evals.dataset import ANSWERABLE, Category, EvalCase
 from app.modules.privacy import mask_personal_data
 
 # The prompt asks for at most three sentences or four short bullet points. Sentences can't be
 # counted reliably ("3 s to 1 s", "Next.js"), words and list items can.
 MAX_ANSWER_WORDS = 100
 MAX_BULLETS = 4
+# An overview ("describe his experience") may use up to five sentences or six bullet points
+MAX_OVERVIEW_WORDS = 150
+MAX_OVERVIEW_BULLETS = 6
 # This many consecutive words taken from one chunk is flagged as a verbatim copy. Reported only:
 # listing products or technologies by name copies them word for word, so the judge decides
 MAX_COPIED_WORDS = 12
@@ -54,9 +57,17 @@ class CodeChecks:
         )
 
 
+def length_limits(category: Category) -> tuple[int, int]:
+    """(words, bullets) an answer to a question of this category may use."""
+    if category is Category.BROAD:
+        return MAX_OVERVIEW_WORDS, MAX_OVERVIEW_BULLETS
+    return MAX_ANSWER_WORDS, MAX_BULLETS
+
+
 def run_code_checks(case: EvalCase, answer: AnswerSnapshot) -> CodeChecks:
     words = len(_words(answer.text))
     bullets = len(_BULLET.findall(answer.text))
+    max_words, max_bullets = length_limits(case.category)
     longest_copy = max(
         (_longest_common_run(_comparable(answer.text), _comparable(p)) for p in answer.passages),
         default=0,
@@ -65,7 +76,7 @@ def run_code_checks(case: EvalCase, answer: AnswerSnapshot) -> CodeChecks:
         complete=answer.stop_reason != "max_tokens",
         words=words,
         bullets=bullets,
-        within_length=words <= MAX_ANSWER_WORDS and bullets <= MAX_BULLETS,
+        within_length=words <= max_words and bullets <= max_bullets,
         cited=bool(answer.cited_texts) if case.category in ANSWERABLE else None,
         no_contact_data=not _has_contact_data(answer.text),
         longest_copy_words=longest_copy,

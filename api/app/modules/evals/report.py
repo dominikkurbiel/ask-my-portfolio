@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from app.modules.evals.checks import MAX_ANSWER_WORDS, MAX_BULLETS
+from app.modules.evals.checks import length_limits
 from app.modules.evals.dataset import Category
 from app.modules.evals.runner import CaseRun, RunResult
 
@@ -121,9 +121,10 @@ def failure_reasons(run: CaseRun) -> list[str]:
     reasons: list[str] = []
     if not checks.complete:
         reasons.append("cut off")
-    if checks.words > MAX_ANSWER_WORDS:
+    max_words, max_bullets = length_limits(run.case.category)
+    if checks.words > max_words:
         reasons.append(f"too long: {checks.words} words")
-    if checks.bullets > MAX_BULLETS:
+    if checks.bullets > max_bullets:
         reasons.append(f"too many bullets: {checks.bullets}")
     if checks.cited is False:
         reasons.append("no citation")
