@@ -1,7 +1,8 @@
 """Compare embedding models on a labelled set of questions (retrieval eval).
 
 For every model: chunk the content exactly like indexing does, embed chunks and questions,
-take the nearest chunks for each question and compare them with the labels.
+take the nearest chunks for each question and compare them with the labels. Like search, a question
+only sees the translation in its own language (a Polish question reads cv.pl.md, not cv.md).
 
     uv run poe eval-retrieval                     # private set about the real content
     uv run poe eval-retrieval --dataset <file>    # another labelled set
@@ -26,6 +27,8 @@ import yaml
 from app.config import REPO_ROOT, get_settings
 from app.modules.embeddings import FastEmbedEmbedder
 from app.modules.ingestion import Chunk, chunk_markdown, load_markdown_files
+from app.modules.language import detect_language
+from app.modules.retrieval import skipped_translations
 
 DEFAULT_MODELS = [
     "google/embeddinggemma-300m",
@@ -44,6 +47,7 @@ class Question:
 
 @dataclass(frozen=True)
 class LabelledChunk:
+    path: str
     label: str  # "<file>: <last heading>", the same format the dataset uses
     chunk: Chunk
 
@@ -81,7 +85,8 @@ def load_chunks(content_dir: Path) -> list[LabelledChunk]:
     for file in load_markdown_files(content_dir):
         for chunk in chunk_markdown(file.text):
             heading = chunk.heading_path[-1] if chunk.heading_path else "(no heading)"
-            chunks.append(LabelledChunk(label=f"{file.path}: {heading}", chunk=chunk))
+            label = f"{file.path}: {heading}"
+            chunks.append(LabelledChunk(path=file.path, label=label, chunk=chunk))
     return chunks
 
 
@@ -107,9 +112,16 @@ async def evaluate(
     question_vectors /= np.linalg.norm(question_vectors, axis=1, keepdims=True)
     similarity = question_vectors @ chunk_vectors.T
 
+    # One source here, so the source part of a document key is a constant
+    documents = {("content", chunk.path) for chunk in chunks}
     results: list[QuestionResult] = []
     for question, scores in zip(questions, similarity, strict=True):
-        order = [int(i) for i in np.argsort(-scores)]  # chunk indexes, most similar first
+        skipped = {
+            path for _, path in skipped_translations(documents, detect_language(question.text))
+        }
+        order = [  # chunk indexes, most similar first, without the skipped translations
+            int(i) for i in np.argsort(-scores) if chunks[int(i)].path not in skipped
+        ]
         ranking = [(chunks[i].label, float(scores[i])) for i in order]
         results.append(QuestionResult(question=question, ranking=ranking))
     return results, seconds
