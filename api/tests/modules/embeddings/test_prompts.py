@@ -7,7 +7,7 @@ import pytest
 from numpy.typing import NDArray
 
 from app.modules.embeddings import FastEmbedEmbedder
-from app.modules.embeddings.providers.prompts import prompts_for
+from app.modules.embeddings.providers.prompts import EmbeddingPrompts, prompts_for
 
 GEMMA = "google/embeddinggemma-300m"
 E5 = "intfloat/multilingual-e5-large"
@@ -66,3 +66,27 @@ async def test_the_fastembed_adapter_sends_the_prompted_text_to_the_model() -> N
 
     assert model.passages == ["title: none | text: Backend: Node.js"]
     assert model.queries == ["task: search result | query: Python?"]
+
+
+def test_the_vectors_of_a_prompted_model_are_named_after_its_prompts() -> None:
+    # The name is stored next to every vector, and indexing re-embeds when it changes: vectors
+    # made with other prompts are not comparable, even from the same model
+    name = FastEmbedEmbedder(GEMMA).model_name
+
+    assert name.startswith(f"{GEMMA}#prompts-")
+    assert name == FastEmbedEmbedder(GEMMA).model_name  # stable between runs
+
+
+def test_a_model_without_prompts_keeps_its_plain_name() -> None:
+    assert FastEmbedEmbedder(MPNET).model_name == MPNET
+
+
+def test_changing_a_prompt_changes_the_fingerprint() -> None:
+    gemma = prompts_for(GEMMA)
+    edited = EmbeddingPrompts(
+        query_template="task: question answering | query: {text}",
+        document_template=gemma.document_template,
+    )
+
+    assert edited.fingerprint != gemma.fingerprint
+    assert prompts_for(MPNET).fingerprint is None
