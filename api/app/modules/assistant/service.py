@@ -61,7 +61,8 @@ async def ask(
     Order: settings → kill switch and length (cheap, before retrieval) → retrieval → budget
     (needs the built request) → model. Whatever happens, one llm_requests row is written,
     including rejections, so the admin panel can count them. `request_id` becomes that row's
-    public id (see record_llm_request); `origin` says who asked (a visitor or an eval run);
+    public id (see record_llm_request); `origin` says who asked (a visitor or an eval run, which
+    skips the visitors' daily budget);
     `effort` overrides the model's own effort (evals compare them; the chat never sets it).
     """
     # Strip once, here: everything after sees the same question, and padding can't slip a
@@ -86,7 +87,9 @@ async def ask(
                 model=settings.model,
                 effort=effort,
             )
-            await check_budget(session, prepared.request, settings, now=deps.now())
+            # The daily budget protects the public chat; an eval run has its own cost cap
+            if origin == RequestOrigin.CHAT:
+                await check_budget(session, prepared.request, settings, now=deps.now())
         # The session is closed here; from now on only the model is involved
         async with aclosing(stream_answer(prepared, deps.llm)) as events:
             async for event in events:
