@@ -42,7 +42,7 @@ from app.modules.llm import (
     cost_usd,
     estimate_max_cost_usd,
 )
-from app.modules.telemetry import LLMRequestRecord, RequestStatus
+from app.modules.telemetry import LLMRequestRecord, RequestOrigin, RequestStatus
 from tests.integration.tags import unique_tag
 
 pytestmark = pytest.mark.integration
@@ -586,6 +586,21 @@ async def test_exhausted_budget_never_calls_the_model(
         )
 
     assert llm.requests == []
+
+
+async def test_eval_answers_are_not_limited_by_the_visitors_daily_budget(
+    marker: str, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    # An eval run has its own cost cap; a busy chat day must not fail every case
+    events = await collect(
+        ask(
+            question_with(marker),
+            deps(sessionmaker, settings=runtime_settings(budget="0")),
+            origin=RequestOrigin.EVAL_ANSWER,
+        )
+    )
+
+    assert isinstance(events[-1], AnswerDone)
 
 
 async def test_exhausted_budget_records_one_rejected_row_at_zero_cost(
