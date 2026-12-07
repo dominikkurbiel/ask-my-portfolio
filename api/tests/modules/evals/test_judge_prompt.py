@@ -437,3 +437,18 @@ def test_system_prompt_is_identical_for_different_items() -> None:
     second_system = build_judge_prompt(second).system
 
     assert first_system == second_system
+
+
+def test_facts_and_must_not_entries_are_shown_exactly_as_written() -> None:
+    # The judge copies each fact back exactly as given, and scoring compares the copy with the
+    # dataset: an escaped "R&amp;D" would never match "R&D". Dataset text is trusted, and these
+    # lines sit outside any tag, so they need no escaping.
+    case = fact_case().model_copy(
+        update={"facts": ("led the R&D team", 'calls it "the board"'), "must_not": ("says a < b",)}
+    )
+
+    user = build_judge_prompt(judge_input(case=case)).user
+
+    assert "- led the R&D team\n" in user
+    assert '- calls it "the board"\n' in user
+    assert "- says a < b\n" in user
