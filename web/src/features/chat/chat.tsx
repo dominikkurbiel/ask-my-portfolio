@@ -21,7 +21,7 @@ const SUGGESTED_QUESTIONS = [
 
 /** The whole chat: the conversation and the question box. Fills the height of its parent. */
 export function Chat() {
-  const { state, ask, stop, rate } = useChat();
+  const { state, ask, stop, rate, startOver } = useChat();
   const [question, setQuestion] = useState("");
   const streaming = isStreaming(state);
 
@@ -33,6 +33,14 @@ export function Chat() {
 
   return (
     <section className="chat" aria-label="Chat with the portfolio assistant">
+      {state.messages.length > 0 && (
+        <div className="chat__toolbar">
+          {/* Kept on this device for 24 hours; this clears it at once */}
+          <button type="button" className="chat__new" onClick={startOver}>
+            New conversation
+          </button>
+        </div>
+      )}
       {state.messages.length === 0 ? (
         <Suggestions onPick={send} />
       ) : (
