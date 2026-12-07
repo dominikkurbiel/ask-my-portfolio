@@ -111,7 +111,10 @@ class AnthropicBatchJudge:
     """All requests in one Message Batch: half the price, results usually within minutes.
 
     Polls until the batch ends (the API guarantees at most 24 hours), then reads the results;
-    a request without a result is reported as failed, never dropped.
+    a request without a result is reported as failed, never dropped. A batch keeps running (and
+    is billed) whatever happens here, so it is never abandoned: creating it is sent once, never
+    retried (a timed-out create may have reached the server), a few failed polls are waited out,
+    and when polling keeps failing or the run is interrupted the batch is cancelled.
     """
 
     def __init__(
@@ -121,19 +124,21 @@ class AnthropicBatchJudge:
         model: str,
         effort: str = DEFAULT_JUDGE_EFFORT,
         poll_seconds: float = 30.0,
+        max_failed_polls: int = 5,
         sleep: Sleep = asyncio.sleep,
     ) -> None:
         self._client = client
         self._model = model
         self._effort = effort
         self._poll_seconds = poll_seconds
+        self._max_failed_polls = max_failed_polls
         self._sleep = sleep
 
     async def judge_all(self, requests: Sequence[JudgeRequest]) -> list[JudgeOutcome]:
         if not requests:
             return []
         try:
-            batch = await self._client.messages.batches.create(
+            batch = await self._client.with_options(max_retries=0).messages.batches.create(
                 requests=[
                     Request(
                         custom_id=request.key,
@@ -142,20 +147,56 @@ class AnthropicBatchJudge:
                     for request in requests
                 ]
             )
-            logger.info("Judge batch %s created with %d requests", batch.id, len(requests))
-            while batch.processing_status != "ended":
-                await self._sleep(self._poll_seconds)
-                batch = await self._client.messages.batches.retrieve(batch.id)
-            by_key: dict[str, JudgeOutcome] = {}
-            async for item in await self._client.messages.batches.results(batch.id):
-                by_key[item.custom_id] = self._outcome(item.custom_id, item.result)
         except APIError as error:
             detail = type(error).__name__
             return [JudgeFailed(key=r.key, reason="api_error", detail=detail) for r in requests]
+        logger.info("Judge batch %s created with %d requests", batch.id, len(requests))
+
+        try:
+            by_key = await self._wait_for_results(batch.id)
+        except APIError as error:
+            logger.warning("Judge batch %s failed (%s); cancelling it", batch.id, error)
+            await self._cancel(batch.id)
+            detail = type(error).__name__
+            return [
+                JudgeFailed(key=r.key, reason="api_error", detail=detail, batch=True)
+                for r in requests
+            ]
+        except asyncio.CancelledError:
+            logger.warning("Run interrupted; cancelling judge batch %s", batch.id)
+            await self._cancel(batch.id)
+            raise
         return [
             by_key.get(r.key) or JudgeFailed(key=r.key, reason="missing", batch=True)
             for r in requests
         ]
+
+    async def _wait_for_results(self, batch_id: str) -> dict[str, JudgeOutcome]:
+        failed_polls = 0
+        while True:
+            await self._sleep(self._poll_seconds)
+            try:
+                batch = await self._client.messages.batches.retrieve(batch_id)
+            except APIError:
+                failed_polls += 1
+                if failed_polls > self._max_failed_polls:
+                    raise
+                continue
+            failed_polls = 0
+            if batch.processing_status == "ended":
+                break
+        by_key: dict[str, JudgeOutcome] = {}
+        async for item in await self._client.messages.batches.results(batch_id):
+            by_key[item.custom_id] = self._outcome(item.custom_id, item.result)
+        return by_key
+
+    async def _cancel(self, batch_id: str) -> None:
+        """Best effort: requests already processed are billed anyway, the rest are not."""
+        try:
+            # Shielded: an interrupted run still gets to send the cancel
+            await asyncio.shield(self._client.messages.batches.cancel(batch_id))
+        except (APIError, asyncio.CancelledError) as error:
+            logger.warning("Could not cancel judge batch %s (%s)", batch_id, error)
 
     def _outcome(self, key: str, result: MessageBatchResult) -> JudgeOutcome:
         if isinstance(result, MessageBatchSucceededResult):
