@@ -25,6 +25,60 @@
         "title": "AdminMe",
         "type": "object"
       },
+      "BudgetLevel": {
+        "enum": [
+          "ok",
+          "warning",
+          "exceeded"
+        ],
+        "title": "BudgetLevel",
+        "type": "string"
+      },
+      "BudgetStatus": {
+        "description": "The public chat's spending today (UTC) against the daily budget.",
+        "properties": {
+          "daily_budget_usd": {
+            "title": "Daily Budget Usd",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "level": {
+            "$ref": "#/components/schemas/BudgetLevel"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "spent_today_usd": {
+            "title": "Spent Today Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spent_today_usd",
+          "daily_budget_usd",
+          "share",
+          "level",
+          "enabled",
+          "model"
+        ],
+        "title": "BudgetStatus",
+        "type": "object"
+      },
       "ChatRequest": {
         "properties": {
           "conversation_id": {
@@ -186,6 +240,86 @@
         "title": "ConversationSummary",
         "type": "object"
       },
+      "DailyCostEntry": {
+        "properties": {
+          "chat_usd": {
+            "title": "Chat Usd",
+            "type": "string"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "eval_answer_usd": {
+            "title": "Eval Answer Usd",
+            "type": "string"
+          },
+          "eval_judge_usd": {
+            "title": "Eval Judge Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "chat_usd",
+          "eval_answer_usd",
+          "eval_judge_usd"
+        ],
+        "title": "DailyCostEntry",
+        "type": "object"
+      },
+      "Dashboard": {
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/BudgetStatus"
+          },
+          "daily_costs": {
+            "items": {
+              "$ref": "#/components/schemas/DailyCostEntry"
+            },
+            "title": "Daily Costs",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "recent_conversations": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationSummary"
+            },
+            "title": "Recent Conversations",
+            "type": "array"
+          },
+          "recent_negative_feedback": {
+            "items": {
+              "$ref": "#/components/schemas/NegativeFeedback"
+            },
+            "title": "Recent Negative Feedback",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "traffic": {
+            "$ref": "#/components/schemas/Traffic"
+          }
+        },
+        "required": [
+          "days",
+          "since",
+          "budget",
+          "traffic",
+          "daily_costs",
+          "recent_conversations",
+          "recent_negative_feedback"
+        ],
+        "title": "Dashboard",
+        "type": "object"
+      },
       "FeedbackRequest": {
         "properties": {
           "rating": {
@@ -234,6 +368,45 @@
           "service"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "NegativeFeedback": {
+        "description": "An answer a visitor rated \ud83d\udc4e.",
+        "properties": {
+          "answer_id": {
+            "format": "uuid",
+            "title": "Answer Id",
+            "type": "string"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "rated_at": {
+            "format": "date-time",
+            "title": "Rated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer_id",
+          "conversation_id",
+          "question",
+          "rated_at"
+        ],
+        "title": "NegativeFeedback",
         "type": "object"
       },
       "QuestionTrace": {
@@ -437,6 +610,42 @@
         "title": "RetrievedChunk",
         "type": "object"
       },
+      "Traffic": {
+        "description": "Visitors' activity in the window.",
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "median_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Duration Ms"
+          },
+          "negative_feedback": {
+            "title": "Negative Feedback",
+            "type": "integer"
+          },
+          "questions": {
+            "title": "Questions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversations",
+          "questions",
+          "negative_feedback",
+          "median_duration_ms"
+        ],
+        "title": "Traffic",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -596,6 +805,54 @@
           }
         },
         "summary": "One conversation: every question with its answer, trace, cost and rating",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/dashboard": {
+      "get": {
+        "operationId": "getDashboard",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dashboard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in as an admin"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Budget, traffic, costs and items to review",
         "tags": [
           "admin"
         ]

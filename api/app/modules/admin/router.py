@@ -1,6 +1,7 @@
 """/api/admin/*: what the admin panel reads. Every route here needs a signed-in admin."""
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -13,6 +14,7 @@ from app.modules.admin.conversations import (
     get_conversation,
     list_conversations,
 )
+from app.modules.admin.dashboard import DEFAULT_DAYS, MAX_DAYS, Dashboard, load_dashboard
 from app.modules.admin.pagination import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -44,6 +46,14 @@ class ConversationPage(BaseModel):
 
 def _sessionmaker(request: Request) -> async_sessionmaker[AsyncSession]:
     return request.app.state.sessionmaker
+
+
+@router.get("/dashboard", name="getDashboard", summary="Budget, traffic, costs and items to review")
+async def dashboard(
+    request: Request, days: Annotated[int, Query(ge=1, le=MAX_DAYS)] = DEFAULT_DAYS
+) -> Dashboard:
+    async with _sessionmaker(request)() as session:
+        return await load_dashboard(session, now=datetime.now(UTC), days=days)
 
 
 @router.get(
