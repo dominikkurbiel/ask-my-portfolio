@@ -37,12 +37,12 @@ export function formatDateTime(iso: string): string {
 export type StatusTone = "ok" | "warning" | "error" | "muted";
 
 const STATUSES: Partial<Record<string, { label: string; tone: StatusTone }>> = {
-  ok: { label: "answered", tone: "ok" },
-  truncated: { label: "cut at max tokens", tone: "warning" },
-  refused: { label: "refused by the model", tone: "warning" },
-  rejected: { label: "stopped by a guardrail", tone: "warning" },
-  cancelled: { label: "visitor left", tone: "muted" },
-  error: { label: "error", tone: "error" },
+  ok: { label: "Answered", tone: "ok" },
+  truncated: { label: "Cut at max tokens", tone: "warning" },
+  refused: { label: "Refused by the model", tone: "warning" },
+  rejected: { label: "Stopped by a guardrail", tone: "warning" },
+  cancelled: { label: "Visitor left", tone: "muted" },
+  error: { label: "Error", tone: "error" },
 };
 
 export function describeStatus(status: string): { label: string; tone: StatusTone } {

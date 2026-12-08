@@ -37,4 +37,5 @@ pnpm format
 
 - Accessible by default: semantic HTML, labels, keyboard navigation, visible focus, sufficient contrast.
 - Colours and spacing come from CSS variables in `src/app/globals.css` (design tokens); no hard-coded
-  colours in components.
+  colours in components. The admin panel adds its own scale (type, radii, soft tones) in
+  `src/app/admin/admin.css` and builds pages from `src/features/admin/ui.tsx`.

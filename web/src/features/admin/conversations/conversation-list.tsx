@@ -4,6 +4,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { getListConversationsQueryKey, listConversations } from "@/lib/api/generated/admin/admin";
 import type { ConversationPage } from "@/lib/api/generated/model";
+import { Panel, Pill, StateMessage } from "../ui";
 import { formatCost, formatDateTime } from "./describe-conversations";
 
 const PAGE_SIZE = 25;
@@ -26,64 +27,89 @@ export function ConversationList() {
     getNextPageParam: (page) => page.next_cursor,
   });
 
-  if (conversations.isPending) return <p role="status">Loading conversations…</p>;
+  if (conversations.isPending) {
+    return (
+      <Panel>
+        <StateMessage kind="loading" title="Loading conversations…" />
+      </Panel>
+    );
+  }
   if (conversations.isError) {
     return (
-      <p className="admin-error" role="alert">
-        Couldn&apos;t load the conversations.
-      </p>
+      <Panel>
+        <StateMessage
+          kind="error"
+          title="Couldn't load the conversations"
+          hint="Check that the API is running, then reload the page."
+        />
+      </Panel>
     );
   }
 
   const items = conversations.data.pages.flatMap((page) => page.items);
-  if (items.length === 0) return <p>No conversations yet.</p>;
+  if (items.length === 0) {
+    return (
+      <Panel>
+        <StateMessage
+          kind="empty"
+          title="No conversations yet"
+          hint="They appear here as soon as someone asks the assistant a question."
+        />
+      </Panel>
+    );
+  }
 
   return (
-    <>
-      <table className="admin-table">
-        <thead>
-          <tr>
-            <th scope="col">Started</th>
-            <th scope="col">First question</th>
-            <th scope="col" className="admin-table__number">
-              Questions
-            </th>
-            <th scope="col" className="admin-table__number">
-              Cost
-            </th>
-            <th scope="col">Feedback</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((conversation) => (
-            <tr key={conversation.id}>
-              <td className="admin-table__time">{formatDateTime(conversation.created_at)}</td>
-              <td>
-                <Link href={`/admin/conversations/${conversation.id}`}>
-                  {conversation.first_question || "(no question recorded)"}
-                </Link>
-              </td>
-              <td className="admin-table__number">{conversation.question_count}</td>
-              <td className="admin-table__number">{formatCost(conversation.cost_usd)}</td>
-              <td>
-                {conversation.has_negative_feedback && (
-                  <span className="admin-badge admin-badge--warning">👎 to review</span>
-                )}
-              </td>
+    <Panel
+      footer={
+        conversations.hasNextPage && (
+          <button
+            type="button"
+            className="admin-button"
+            onClick={() => void conversations.fetchNextPage()}
+            disabled={conversations.isFetchingNextPage}
+          >
+            {conversations.isFetchingNextPage ? "Loading…" : "Show more"}
+          </button>
+        )
+      }
+    >
+      <div className="admin-table-scroll">
+        <table className="admin-table admin-table--rows">
+          <thead>
+            <tr>
+              <th scope="col">First question</th>
+              <th scope="col">Started</th>
+              <th scope="col" className="admin-table__number">
+                Questions
+              </th>
+              <th scope="col" className="admin-table__number">
+                Cost
+              </th>
+              <th scope="col">
+                <span className="visually-hidden">Feedback</span>
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      {conversations.hasNextPage && (
-        <button
-          type="button"
-          className="admin-more"
-          onClick={() => void conversations.fetchNextPage()}
-          disabled={conversations.isFetchingNextPage}
-        >
-          {conversations.isFetchingNextPage ? "Loading…" : "Show more"}
-        </button>
-      )}
-    </>
+          </thead>
+          <tbody>
+            {items.map((conversation) => (
+              <tr key={conversation.id}>
+                <td>
+                  <Link className="admin-row-link" href={`/admin/conversations/${conversation.id}`}>
+                    {conversation.first_question || "(no question recorded)"}
+                  </Link>
+                </td>
+                <td className="admin-table__muted">{formatDateTime(conversation.created_at)}</td>
+                <td className="admin-table__number">{conversation.question_count}</td>
+                <td className="admin-table__number">{formatCost(conversation.cost_usd)}</td>
+                <td>
+                  {conversation.has_negative_feedback && <Pill tone="warning">👎 To review</Pill>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
   );
 }

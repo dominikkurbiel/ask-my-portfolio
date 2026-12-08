@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AdminGate } from "@/features/admin/admin-gate";
+import "./admin.css";
 
 export const metadata: Metadata = {
   title: "Admin · Ask my portfolio",
@@ -11,8 +12,10 @@ export const metadata: Metadata = {
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   // Suspense: the gate reads the URL's query (sign_in_error), known only in the browser
   return (
-    <Suspense>
-      <AdminGate>{children}</AdminGate>
-    </Suspense>
+    <div className="admin-root">
+      <Suspense>
+        <AdminGate>{children}</AdminGate>
+      </Suspense>
+    </div>
   );
 }

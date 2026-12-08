@@ -1,16 +1,16 @@
-import Link from "next/link";
+import { PageHeader, Panel, StateMessage } from "@/features/admin/ui";
 
-export default function AdminHomePage() {
+export default function AdminDashboardPage() {
   return (
     <>
-      <h1>Overview</h1>
-      <ul>
-        <li>
-          <Link href="/admin/conversations">Conversations</Link>: what visitors asked, question by
-          question, with each answer&apos;s trace, cost and rating.
-        </li>
-      </ul>
-      <p>Costs, evals and settings will appear here next.</p>
+      <PageHeader title="Dashboard" description="Spending, traffic and feedback at a glance." />
+      <Panel>
+        <StateMessage
+          kind="empty"
+          title="The dashboard is on its way"
+          hint="Budget, costs and feedback will show here. For now, open Conversations."
+        />
+      </Panel>
     </>
   );
 }

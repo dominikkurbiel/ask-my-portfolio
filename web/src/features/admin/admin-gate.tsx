@@ -8,6 +8,7 @@ import {
   useGetCurrentAdmin,
   useSignOut,
 } from "@/lib/api/generated/auth/auth";
+import { ADMIN_SECTIONS, activeSection } from "./admin-nav";
 import { describeAdminSession, describeSignInError, signInUrl } from "./describe-admin-session";
 
 /**
@@ -22,14 +23,14 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
 
   if (view.kind === "checking") {
     return (
-      <p className="admin-gate__message" role="status">
+      <p className="admin-session-message" role="status">
         Checking your session…
       </p>
     );
   }
   if (view.kind === "unavailable") {
     return (
-      <p className="admin-gate__message admin-gate__message--error" role="alert">
+      <p className="admin-session-message admin-session-message--error" role="alert">
         The API is unavailable. Try again in a moment.
       </p>
     );
@@ -37,20 +38,41 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
   if (view.kind === "signed-out") return <SignIn />;
 
   return (
-    <div className="admin">
-      <header className="admin__header">
-        <p className="admin__title">Ask my portfolio · admin</p>
-        <nav aria-label="Admin sections" className="admin__nav">
-          <Link href="/admin">Overview</Link>
-          <Link href="/admin/conversations">Conversations</Link>
-        </nav>
-        <p className="admin__user">
-          Signed in as <strong>{view.admin.login}</strong>
+    <div className="admin-shell">
+      <Sidebar login={view.admin.login} />
+      <main className="admin-main">{children}</main>
+    </div>
+  );
+}
+
+function Sidebar({ login }: { login: string }) {
+  const current = activeSection(usePathname());
+
+  return (
+    <aside className="admin-sidebar">
+      <div className="admin-brand">
+        <p className="admin-brand__name">Ask my portfolio</p>
+        <p className="admin-brand__role">Admin panel</p>
+      </div>
+      <nav aria-label="Admin sections" className="admin-nav">
+        <ul>
+          {ADMIN_SECTIONS.map((section) => (
+            <li key={section.href}>
+              <Link href={section.href} aria-current={section === current ? "page" : undefined}>
+                {section.label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <div className="admin-account">
+        <p className="admin-account__login" title={`Signed in as ${login}`}>
+          <span className="visually-hidden">Signed in as </span>
+          {login}
         </p>
         <SignOutButton />
-      </header>
-      <main className="admin__main">{children}</main>
-    </div>
+      </div>
+    </aside>
   );
 }
 
@@ -60,18 +82,20 @@ function SignIn() {
   const error = describeSignInError(searchParams.get("sign_in_error"));
 
   return (
-    <main className="admin-gate">
-      <h1>Admin panel</h1>
-      <p>Sign in with the GitHub account that has access.</p>
-      {error && (
-        <p className="admin-gate__message admin-gate__message--error" role="alert">
-          {error}
-        </p>
-      )}
-      {/* A plain link, not fetch: the browser itself must go to GitHub and come back */}
-      <a className="admin-gate__sign-in" href={signInUrl(pathname)}>
-        Sign in with GitHub
-      </a>
+    <main className="admin-sign-in">
+      <div className="admin-sign-in__card">
+        <h1>Admin panel</h1>
+        <p>Sign in with the GitHub account that has access.</p>
+        {error && (
+          <p className="admin-sign-in__error" role="alert">
+            {error}
+          </p>
+        )}
+        {/* A plain link, not fetch: the browser itself must go to GitHub and come back */}
+        <a className="admin-button admin-button--primary" href={signInUrl(pathname)}>
+          Sign in with GitHub
+        </a>
+      </div>
     </main>
   );
 }
@@ -88,7 +112,7 @@ function SignOutButton() {
   return (
     <button
       type="button"
-      className="admin__sign-out"
+      className="admin-button"
       onClick={() => signOut.mutate()}
       disabled={signOut.isPending}
     >
