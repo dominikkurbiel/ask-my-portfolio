@@ -1,6 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   getGetCurrentAdminQueryKey,
@@ -39,6 +40,10 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
     <div className="admin">
       <header className="admin__header">
         <p className="admin__title">Ask my portfolio · admin</p>
+        <nav aria-label="Admin sections" className="admin__nav">
+          <Link href="/admin">Overview</Link>
+          <Link href="/admin/conversations">Conversations</Link>
+        </nav>
         <p className="admin__user">
           Signed in as <strong>{view.admin.login}</strong>
         </p>
