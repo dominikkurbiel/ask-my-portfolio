@@ -41,7 +41,6 @@ function forgetSaved() {
 export function useChat() {
   const [state, dispatch] = useReducer(chatReducer, initialChatState);
   const request = useRef<AbortController | null>(null);
-  const nextId = useRef(0);
 
   // Leaving the page stops the answer, and with it the model call on the server
   useEffect(() => () => request.current?.abort(), []);
@@ -65,8 +64,9 @@ export function useChat() {
       if (!canAsk(question, state) || request.current !== null) return;
       const controller = new AbortController();
       request.current = controller;
-      nextId.current += 1;
-      dispatch({ type: "asked", id: String(nextId.current), question });
+      // A random id, not a counter: a counter starts again at 0 after a reload and repeats the
+      // ids of the restored messages, so a rating would land on an old answer
+      dispatch({ type: "asked", id: crypto.randomUUID(), question });
       try {
         const options = { signal: controller.signal, conversationId: state.conversationId };
         for await (const event of streamChat(question.trim(), options)) {

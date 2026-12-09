@@ -294,6 +294,34 @@ describe("useChat: keeping the chat across reloads", () => {
     expect(result.current.state.messages).toEqual([]);
   });
 
+  it("gives a question asked after a reload new ids, so its answer is the one rated", async () => {
+    sendFeedback.mockResolvedValue({ status: 204 });
+    const first = await finishedAnswer();
+    first.unmount();
+    const { result } = renderHook(() => useChat());
+    await waitFor(() => expect(result.current.state.messages).toHaveLength(2));
+    const next = controlledStream();
+    streamChat.mockImplementationOnce(next.start);
+
+    let asking: Promise<void> = Promise.resolve();
+    act(() => {
+      asking = result.current.ask("And after that?");
+    });
+    next.push({ type: "text", text: "Then this." });
+    next.push({ ...DONE, requestId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" });
+    next.end();
+    await act(() => asking);
+
+    const ids = result.current.state.messages.map((message) => message.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    act(() => result.current.rate(lastAnswer(result.current.state).id, "up"));
+    await waitFor(() => expect(lastAnswer(result.current.state).feedback.rating).toBe("up"));
+    expect(sendFeedback).toHaveBeenCalledWith({
+      request_id: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      rating: "up",
+    });
+  });
+
   it("starts empty when the saved chat is unreadable", async () => {
     window.localStorage.setItem(CHAT_STORAGE_KEY, "not json");
 
