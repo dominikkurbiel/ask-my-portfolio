@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@/lib/api/chat-stream";
 import type { AssistantMessage, ChatState } from "./chat-reducer";
+import { CHAT_STORAGE_KEY } from "./chat-storage";
 import { useChat } from "./use-chat";
 
 const streamChat = vi.fn();
@@ -76,6 +77,8 @@ async function finishedAnswer(events: ChatEvent[] = [{ type: "text", text: "Yes.
 beforeEach(() => {
   streamChat.mockReset();
   sendFeedback.mockReset();
+  // The hook keeps the chat in localStorage: each test starts without a saved chat
+  window.localStorage.clear();
 });
 
 afterEach(() => {
@@ -243,5 +246,88 @@ describe("useChat: rating", () => {
     act(() => result.current.rate(id, "up"));
 
     expect(sendFeedback).not.toHaveBeenCalled();
+  });
+});
+
+describe("useChat: keeping the chat across reloads", () => {
+  const CONVERSATION: ChatEvent = { type: "conversation", conversationId: "conv-1" };
+
+  it("saves the chat, and a new page shows it again", async () => {
+    const first = await finishedAnswer([CONVERSATION, { type: "text", text: "Yes." }, DONE]);
+    first.unmount();
+
+    const { result } = renderHook(() => useChat());
+
+    await waitFor(() => expect(result.current.state.messages).toHaveLength(2));
+    expect(result.current.state.conversationId).toBe("conv-1");
+    expect(lastAnswer(result.current.state).text).toBe("Yes.");
+  });
+
+  it("sends the conversation id with the next question", async () => {
+    const hook = await finishedAnswer([CONVERSATION, DONE]);
+    const next = controlledStream();
+    streamChat.mockImplementationOnce(next.start);
+
+    let asking: Promise<void> = Promise.resolve();
+    act(() => {
+      asking = hook.result.current.ask("And after that?");
+    });
+    next.end();
+    await act(() => asking);
+
+    expect(streamChat).toHaveBeenLastCalledWith(
+      "And after that?",
+      expect.objectContaining({ conversationId: "conv-1" }),
+    );
+  });
+
+  it("starting over empties the chat and forgets the saved one", async () => {
+    const hook = await finishedAnswer([CONVERSATION, DONE]);
+
+    act(() => hook.result.current.startOver());
+
+    expect(hook.result.current.state).toEqual({ messages: [], conversationId: null });
+    expect(window.localStorage.getItem(CHAT_STORAGE_KEY)).toBeNull();
+    hook.unmount();
+    const { result } = renderHook(() => useChat());
+    await act(() => Promise.resolve());
+    expect(result.current.state.messages).toEqual([]);
+  });
+
+  it("gives a question asked after a reload new ids, so its answer is the one rated", async () => {
+    sendFeedback.mockResolvedValue({ status: 204 });
+    const first = await finishedAnswer();
+    first.unmount();
+    const { result } = renderHook(() => useChat());
+    await waitFor(() => expect(result.current.state.messages).toHaveLength(2));
+    const next = controlledStream();
+    streamChat.mockImplementationOnce(next.start);
+
+    let asking: Promise<void> = Promise.resolve();
+    act(() => {
+      asking = result.current.ask("And after that?");
+    });
+    next.push({ type: "text", text: "Then this." });
+    next.push({ ...DONE, requestId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" });
+    next.end();
+    await act(() => asking);
+
+    const ids = result.current.state.messages.map((message) => message.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    act(() => result.current.rate(lastAnswer(result.current.state).id, "up"));
+    await waitFor(() => expect(lastAnswer(result.current.state).feedback.rating).toBe("up"));
+    expect(sendFeedback).toHaveBeenCalledWith({
+      request_id: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      rating: "up",
+    });
+  });
+
+  it("starts empty when the saved chat is unreadable", async () => {
+    window.localStorage.setItem(CHAT_STORAGE_KEY, "not json");
+
+    const { result } = renderHook(() => useChat());
+    await act(() => Promise.resolve());
+
+    expect(result.current.state.messages).toEqual([]);
   });
 });

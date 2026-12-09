@@ -1,8 +1,134 @@
 {
   "components": {
     "schemas": {
+      "AdminMe": {
+        "properties": {
+          "github_user_id": {
+            "title": "Github User Id",
+            "type": "integer"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "session_expires_at": {
+            "format": "date-time",
+            "title": "Session Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "login",
+          "github_user_id",
+          "session_expires_at"
+        ],
+        "title": "AdminMe",
+        "type": "object"
+      },
+      "AdminSettings": {
+        "properties": {
+          "daily_budget_usd": {
+            "title": "Daily Budget Usd",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_daily_budget_usd": {
+            "title": "Max Daily Budget Usd",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelOption"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "daily_budget_usd",
+          "enabled",
+          "max_daily_budget_usd",
+          "models"
+        ],
+        "title": "AdminSettings",
+        "type": "object"
+      },
+      "BudgetLevel": {
+        "enum": [
+          "ok",
+          "warning",
+          "exceeded"
+        ],
+        "title": "BudgetLevel",
+        "type": "string"
+      },
+      "BudgetStatus": {
+        "description": "The public chat's spending today (UTC) against the daily budget.",
+        "properties": {
+          "daily_budget_usd": {
+            "title": "Daily Budget Usd",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "level": {
+            "$ref": "#/components/schemas/BudgetLevel"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "spent_today_usd": {
+            "title": "Spent Today Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spent_today_usd",
+          "daily_budget_usd",
+          "share",
+          "level",
+          "enabled",
+          "model"
+        ],
+        "title": "BudgetStatus",
+        "type": "object"
+      },
       "ChatRequest": {
         "properties": {
+          "conversation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
           "question": {
             "maxLength": 2000,
             "title": "Question",
@@ -13,6 +139,221 @@
           "question"
         ],
         "title": "ChatRequest",
+        "type": "object"
+      },
+      "CitedSource": {
+        "description": "A chunk the model cited in its answer.",
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "integer"
+          },
+          "document_path": {
+            "title": "Document Path",
+            "type": "string"
+          },
+          "heading_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Heading Path",
+            "type": "array"
+          }
+        },
+        "required": [
+          "chunk_id",
+          "document_path",
+          "heading_path"
+        ],
+        "title": "CitedSource",
+        "type": "object"
+      },
+      "ConversationDetail": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_message_at": {
+            "format": "date-time",
+            "title": "Last Message At",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionTrace"
+            },
+            "title": "Questions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "last_message_at",
+          "questions"
+        ],
+        "title": "ConversationDetail",
+        "type": "object"
+      },
+      "ConversationPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ConversationPage",
+        "type": "object"
+      },
+      "ConversationSummary": {
+        "properties": {
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "first_question": {
+            "title": "First Question",
+            "type": "string"
+          },
+          "has_negative_feedback": {
+            "title": "Has Negative Feedback",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_message_at": {
+            "format": "date-time",
+            "title": "Last Message At",
+            "type": "string"
+          },
+          "question_count": {
+            "title": "Question Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "last_message_at",
+          "question_count",
+          "first_question",
+          "cost_usd",
+          "has_negative_feedback"
+        ],
+        "title": "ConversationSummary",
+        "type": "object"
+      },
+      "DailyCostEntry": {
+        "properties": {
+          "chat_usd": {
+            "title": "Chat Usd",
+            "type": "string"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "eval_answer_usd": {
+            "title": "Eval Answer Usd",
+            "type": "string"
+          },
+          "eval_judge_usd": {
+            "title": "Eval Judge Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "chat_usd",
+          "eval_answer_usd",
+          "eval_judge_usd"
+        ],
+        "title": "DailyCostEntry",
+        "type": "object"
+      },
+      "Dashboard": {
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/BudgetStatus"
+          },
+          "daily_costs": {
+            "items": {
+              "$ref": "#/components/schemas/DailyCostEntry"
+            },
+            "title": "Daily Costs",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "recent_conversations": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationSummary"
+            },
+            "title": "Recent Conversations",
+            "type": "array"
+          },
+          "recent_negative_feedback": {
+            "items": {
+              "$ref": "#/components/schemas/NegativeFeedback"
+            },
+            "title": "Recent Negative Feedback",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "traffic": {
+            "$ref": "#/components/schemas/Traffic"
+          }
+        },
+        "required": [
+          "days",
+          "since",
+          "budget",
+          "traffic",
+          "daily_costs",
+          "recent_conversations",
+          "recent_negative_feedback"
+        ],
+        "title": "Dashboard",
         "type": "object"
       },
       "FeedbackRequest": {
@@ -65,6 +406,203 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "ModelOption": {
+        "description": "A model the chat can use, with its prices so the admin sees what a switch costs.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_usd_per_mtok": {
+            "title": "Input Usd Per Mtok",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "output_usd_per_mtok": {
+            "title": "Output Usd Per Mtok",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "input_usd_per_mtok",
+          "output_usd_per_mtok"
+        ],
+        "title": "ModelOption",
+        "type": "object"
+      },
+      "NegativeFeedback": {
+        "description": "An answer a visitor rated \ud83d\udc4e.",
+        "properties": {
+          "answer_id": {
+            "format": "uuid",
+            "title": "Answer Id",
+            "type": "string"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "rated_at": {
+            "format": "date-time",
+            "title": "Rated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer_id",
+          "conversation_id",
+          "question",
+          "rated_at"
+        ],
+        "title": "NegativeFeedback",
+        "type": "object"
+      },
+      "QuestionTrace": {
+        "description": "One question of a conversation: what was asked, answered, retrieved, cited and paid.",
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "cache_read_input_tokens": {
+            "title": "Cache Read Input Tokens",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rating"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retrieved": {
+            "items": {
+              "$ref": "#/components/schemas/RetrievedChunk"
+            },
+            "title": "Retrieved",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/CitedSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "time_to_first_token_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time To First Token Ms"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "question",
+          "answer",
+          "status",
+          "stop_reason",
+          "error",
+          "model",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_input_tokens",
+          "cost_usd",
+          "time_to_first_token_ms",
+          "duration_ms",
+          "rating",
+          "retrieved",
+          "sources"
+        ],
+        "title": "QuestionTrace",
+        "type": "object"
+      },
       "Rating": {
         "enum": [
           "up",
@@ -98,6 +636,137 @@
           "pgvector"
         ],
         "title": "ReadinessResponse",
+        "type": "object"
+      },
+      "RetrievedChunk": {
+        "description": "A chunk the search gave the model, with its similarity score.",
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "integer"
+          },
+          "document_path": {
+            "title": "Document Path",
+            "type": "string"
+          },
+          "heading_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Heading Path",
+            "type": "array"
+          },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "chunk_id",
+          "document_path",
+          "heading_path",
+          "score"
+        ],
+        "title": "RetrievedChunk",
+        "type": "object"
+      },
+      "SettingsRejected": {
+        "description": "Why an update was rejected, per setting; nothing was changed.",
+        "properties": {
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "object"
+          }
+        },
+        "required": [
+          "errors"
+        ],
+        "title": "SettingsRejected",
+        "type": "object"
+      },
+      "SettingsUpdate": {
+        "additionalProperties": false,
+        "description": "Only the settings being changed; a field left out keeps its value.\n\nThe budget is a decimal string (\"2.50\"), not a JSON number: money must stay exact. Strict\ntypes: \"true\" is not a bool. Unknown fields are rejected rather than silently ignored.",
+        "properties": {
+          "daily_budget_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Budget Usd"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "title": "SettingsUpdate",
+        "type": "object"
+      },
+      "Traffic": {
+        "description": "Visitors' activity in the window.",
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "median_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Duration Ms"
+          },
+          "negative_feedback": {
+            "title": "Negative Feedback",
+            "type": "integer"
+          },
+          "questions": {
+            "title": "Questions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversations",
+          "questions",
+          "negative_feedback",
+          "median_duration_ms"
+        ],
+        "title": "Traffic",
         "type": "object"
       },
       "ValidationError": {
@@ -148,6 +817,290 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/admin/conversations": {
+      "get": {
+        "operationId": "listConversations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The cursor is not one this API gave out"
+          },
+          "401": {
+            "description": "Not signed in as an admin"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Visitors' conversations, newest first",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/conversations/{conversation_id}": {
+      "get": {
+        "operationId": "getConversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in as an admin"
+          },
+          "404": {
+            "description": "No such conversation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One conversation: every question with its answer, trace, cost and rating",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/dashboard": {
+      "get": {
+        "operationId": "getDashboard",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dashboard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in as an admin"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Budget, traffic, costs and items to review",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in as an admin"
+          }
+        },
+        "summary": "The runtime settings and the models to pick",
+        "tags": [
+          "admin"
+        ]
+      },
+      "patch": {
+        "operationId": "updateSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsRejected"
+                }
+              }
+            },
+            "description": "A value is not allowed"
+          },
+          "401": {
+            "description": "Not signed in as an admin"
+          },
+          "403": {
+            "description": "Sent from another website"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change some runtime settings; all or nothing",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "signOut",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Sent from another website"
+          }
+        },
+        "summary": "End the admin session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "operationId": "getCurrentAdmin",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMe"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in"
+          }
+        },
+        "summary": "The signed-in admin",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/chat": {
       "post": {
         "operationId": "chat",

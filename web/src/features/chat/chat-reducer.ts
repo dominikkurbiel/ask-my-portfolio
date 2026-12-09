@@ -38,7 +38,11 @@ export type AssistantMessage = {
 
 export type ChatMessage = UserMessage | AssistantMessage;
 
-export type ChatState = { messages: ChatMessage[] };
+/**
+ * `conversationId`: the server's id for this chat, sent with every next question so the admin
+ * panel sees the questions together. null until the server has sent one.
+ */
+export type ChatState = { messages: ChatMessage[]; conversationId: string | null };
 
 export type ChatAction =
   | { type: "asked"; id: string; question: string }
@@ -46,9 +50,13 @@ export type ChatAction =
   | { type: "cancelled" }
   | { type: "rated"; messageId: string; rating: Rating }
   | { type: "ratingSaved"; messageId: string; rating: Rating }
-  | { type: "ratingFailed"; messageId: string; rating: Rating };
+  | { type: "ratingFailed"; messageId: string; rating: Rating }
+  // "New conversation": forget everything, the next question starts a new one
+  | { type: "reset" }
+  // The chat saved in the browser, read after the first render
+  | { type: "restored"; state: ChatState };
 
-export const initialChatState: ChatState = { messages: [] };
+export const initialChatState: ChatState = { messages: [], conversationId: null };
 
 /** True while the latest answer is still arriving. */
 export function isStreaming(state: ChatState): boolean {
@@ -61,6 +69,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const question = action.question.trim();
       if (question === "" || isStreaming(state)) return state;
       return {
+        ...state,
         messages: [
           ...state.messages,
           { id: `${action.id}:question`, role: "user", text: question },
@@ -78,6 +87,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       };
     }
     case "received":
+      if (action.event.type === "conversation") {
+        const { conversationId } = action.event;
+        return conversationId === state.conversationId ? state : { ...state, conversationId };
+      }
       return updateStreamingAnswer(state, (answer) => applyEvent(answer, action.event));
     case "cancelled":
       return updateStreamingAnswer(state, (answer) => ({ ...answer, status: "cancelled" }));
@@ -101,6 +114,11 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return updateFeedback(state, action.messageId, ({ feedback }) =>
         feedback.sending === action.rating ? { ...feedback, sending: null, failed: true } : null,
       );
+    case "reset":
+      return initialChatState;
+    case "restored":
+      // Only into an empty chat: a question asked before the restore arrived is never wiped
+      return state.messages.length === 0 ? action.state : state;
   }
 }
 
@@ -111,6 +129,8 @@ const STATUS_BY_STOP_REASON: Partial<Record<string, AnswerStatus>> = {
 
 function applyEvent(answer: AssistantMessage, event: ChatEvent): AssistantMessage {
   switch (event.type) {
+    case "conversation":
+      return answer; // handled by the reducer: it belongs to the chat, not to the answer
     case "text":
       return { ...answer, text: answer.text + event.text };
     case "citation":
@@ -142,7 +162,7 @@ function updateStreamingAnswer(
 ): ChatState {
   const answer = streamingAnswer(state);
   if (answer === null) return state;
-  return { messages: [...state.messages.slice(0, -1), update(answer)] };
+  return { ...state, messages: [...state.messages.slice(0, -1), update(answer)] };
 }
 
 /**
@@ -160,5 +180,8 @@ function updateFeedback(
   const feedback = update(answer);
   if (feedback === null) return state;
   const updated = { ...answer, feedback };
-  return { messages: state.messages.map((message, i) => (i === index ? updated : message)) };
+  return {
+    ...state,
+    messages: state.messages.map((message, i) => (i === index ? updated : message)),
+  };
 }

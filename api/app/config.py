@@ -43,6 +43,19 @@ class Settings(BaseSettings):
     anthropic_timeout_seconds: float = 30.0
     anthropic_max_retries: int = 1
 
+    # The address visitors open (the web app; it forwards /api/* here). Builds the OAuth callback
+    # URL, which must match the one registered on GitHub. https:// makes cookies Secure.
+    public_url: str = "http://localhost:3001"
+
+    # Admin sign-in with a GitHub OAuth App (github.com/settings/developers). Without both values
+    # the admin panel can't be signed in to; the rest of the app works as before.
+    github_client_id: str | None = None
+    github_client_secret: SecretStr | None = None
+    # Numeric GitHub user ids allowed into the admin panel, as JSON: ADMIN_GITHUB_IDS=[123]. Ids,
+    # not logins: a login can be renamed and then claimed by someone else, an id never changes.
+    # Empty (the default) lets nobody in: fail closed.
+    admin_github_ids: frozenset[int] = frozenset()
+
 
 @lru_cache
 def get_settings() -> Settings:

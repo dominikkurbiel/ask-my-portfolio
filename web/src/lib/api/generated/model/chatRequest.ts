@@ -6,6 +6,7 @@
  */
 
 export interface ChatRequest {
+  conversation_id?: string | null;
   /** @maxLength 2000 */
   question: string;
 }

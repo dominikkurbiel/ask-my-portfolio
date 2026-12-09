@@ -300,6 +300,27 @@ span.chat__source {
   resize: none;
 }
 
+.chat__toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-2);
+}
+
+.chat__new {
+  padding: var(--space-1) var(--space-3);
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.chat__new:hover {
+  color: var(--fg);
+}
+
 .chat__actions {
   display: flex;
   align-items: center;

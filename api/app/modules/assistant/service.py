@@ -55,6 +55,7 @@ async def ask(
     request_id: uuid.UUID | None = None,
     origin: RequestOrigin = RequestOrigin.CHAT,
     effort: Effort | None = None,
+    conversation_id: int | None = None,
 ) -> AsyncGenerator[AnswerEvent]:
     """Answer `question` with every guardrail applied and the call recorded.
 
@@ -63,7 +64,8 @@ async def ask(
     including rejections, so the admin panel can count them. `request_id` becomes that row's
     public id (see record_llm_request); `origin` says who asked (a visitor or an eval run, which
     skips the visitors' daily budget);
-    `effort` overrides the model's own effort (evals compare them; the chat never sets it).
+    `effort` overrides the model's own effort (evals compare them; the chat never sets it);
+    `conversation_id` groups the question with the rest of the visitor's chat.
     """
     # Strip once, here: everything after sees the same question, and padding can't slip a
     # huge input past the length check
@@ -107,6 +109,7 @@ async def ask(
         rejected=(GuardrailError,),
         request_id=request_id,
         origin=origin,
+        conversation_id=conversation_id,
     )
     # aclosing: if our consumer stops early, everything upstream is closed now (the recorder
     # writes its row, the model stream and its HTTP response are closed), not by the GC later

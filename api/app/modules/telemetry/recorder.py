@@ -40,6 +40,7 @@ async def record_llm_request(
     rejected: tuple[type[BaseException], ...] = (),
     request_id: uuid.UUID | None = None,
     origin: RequestOrigin = RequestOrigin.CHAT,
+    conversation_id: int | None = None,
 ) -> AsyncGenerator[AnswerEvent]:
     """Pass `events` through unchanged; when the stream ends, fails or is abandoned, save a row.
 
@@ -48,6 +49,7 @@ async def record_llm_request(
     status "rejected" rather than "error". Passed in, so telemetry doesn't import guardrails.
     `request_id`: stored as the row's public id, so the caller can refer to the answer later
     (a random one when not given). `origin`: who asked (a visitor, or an eval run).
+    `conversation_id`: the visitor's chat the question belongs to (None outside the chat).
     """
     started_at = clock()
     first_text_at: float | None = None
@@ -110,6 +112,7 @@ async def record_llm_request(
         record = _record(
             public_id=request_id or uuid.uuid4(),
             origin=origin,
+            conversation_id=conversation_id,
             question=question,
             model=model,
             status=status,
@@ -144,6 +147,7 @@ def _record(
     *,
     public_id: uuid.UUID,
     origin: RequestOrigin,
+    conversation_id: int | None,
     question: str,
     model: str,
     status: RequestStatus,
@@ -160,6 +164,7 @@ def _record(
     return LLMRequestRecord(
         public_id=public_id,
         origin=origin.value,
+        conversation_id=conversation_id,
         # Masked here, the one place every row passes through: contact data a visitor typed
         # (or the model repeated) never reaches the database. The joined answer is masked, so
         # an e-mail split across two streamed chunks is still found.

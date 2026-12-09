@@ -15,6 +15,8 @@ export type SseMessage = { event: string; data: string };
 export type ChatSource = { documentPath: string; headingPath: string[] };
 
 export type ChatEvent =
+  // Always first: the conversation this question belongs to (send it with the next question)
+  | { type: "conversation"; conversationId: string }
   | { type: "text"; text: string }
   | { type: "citation"; source: ChatSource; citedText: string }
   // requestId: how to refer to this answer later (feedback); null if the server sent none
@@ -92,7 +94,7 @@ function toSource(value: unknown): ChatSource | null {
 
 /** The typed event for an SSE message; `null` for events this client doesn't know. */
 export function toChatEvent(message: SseMessage): ChatEvent | null {
-  if (!["text", "citation", "done", "error"].includes(message.event)) return null;
+  if (!["conversation", "text", "citation", "done", "error"].includes(message.event)) return null;
 
   let payload: unknown;
   try {
@@ -103,6 +105,10 @@ export function toChatEvent(message: SseMessage): ChatEvent | null {
   if (!isObject(payload)) return INVALID;
 
   switch (message.event) {
+    case "conversation":
+      return typeof payload.conversation_id === "string"
+        ? { type: "conversation", conversationId: payload.conversation_id }
+        : INVALID;
     case "text":
       return typeof payload.text === "string" ? { type: "text", text: payload.text } : INVALID;
     case "citation": {
@@ -144,10 +150,13 @@ function isAbort(error: unknown): boolean {
  */
 export async function* streamChat(
   question: string,
-  options: { signal?: AbortSignal; fetch?: typeof fetch } = {},
+  options: { signal?: AbortSignal; conversationId?: string | null; fetch?: typeof fetch } = {},
 ): AsyncGenerator<ChatEvent> {
   const fetchImpl = options.fetch ?? globalThis.fetch;
-  const body: ChatRequest = { question };
+  // The first question has no conversation yet: the server starts one
+  const body: ChatRequest = options.conversationId
+    ? { question, conversation_id: options.conversationId }
+    : { question };
 
   let response: Response;
   try {

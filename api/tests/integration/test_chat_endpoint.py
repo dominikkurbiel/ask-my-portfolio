@@ -8,13 +8,14 @@ from decimal import Decimal
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.db import create_engine
 from app.main import create_app
 from app.modules.chat import MAX_BODY_QUESTION_CHARS
+from app.modules.conversations import ConversationRecord
 from app.modules.embeddings import FakeEmbedder
 from app.modules.guardrails import RuntimeSettings
 from app.modules.ingestion import (
@@ -124,6 +125,14 @@ def parse_sse(body: str) -> list[SseEvent]:
     return events
 
 
+def after_conversation(events: Sequence[SseEvent]) -> list[SseEvent]:
+    """The events after the first one, which always names the visitor's conversation."""
+    name, data = events[0]
+    assert name == "conversation"
+    assert isinstance(data["conversation_id"], str)
+    return list(events[1:])
+
+
 def texts_of(events: Sequence[SseEvent]) -> list[object]:
     return [data["text"] for name, data in events if name == "text"]
 
@@ -231,7 +240,7 @@ async def test_text_events_arrive_in_order_and_the_stream_ends_with_done(
     assert name == "done"
     assert done["sources"] == []
     assert done["stop_reason"] == "end_turn"
-    assert [name for name, _ in events] == ["text", "text", "done"]
+    assert [name for name, _ in events] == ["conversation", "text", "text", "done"]
 
 
 async def test_a_finished_answer_records_exactly_one_ok_row(
@@ -403,7 +412,7 @@ async def test_a_guardrail_rejection_streams_only_an_error_event(
         response = await client.post("/api/chat", json={"question": question_with(marker)})
 
     assert response.status_code == 200
-    assert parse_sse(response.text) == [("error", {"code": "budget_exceeded"})]
+    assert after_conversation(parse_sse(response.text)) == [("error", {"code": "budget_exceeded"})]
     assert llm.requests == []
 
 
@@ -427,6 +436,7 @@ async def test_a_disabled_assistant_streams_assistant_disabled(
     ) as client:
         response = await client.post("/api/chat", json={"question": question_with(marker)})
 
+    # Stopped before the conversation: a switched-off assistant starts none
     assert parse_sse(response.text) == [("error", {"code": "assistant_disabled"})]
 
 
@@ -439,7 +449,7 @@ async def test_a_model_failure_mid_answer_streams_the_text_then_model_unavailabl
         response = await client.post("/api/chat", json={"question": question_with(marker)})
 
     assert response.status_code == 200
-    assert parse_sse(response.text) == [
+    assert after_conversation(parse_sse(response.text)) == [
         ("text", {"text": "Tak, "}),
         ("text", {"text": "zbudowała"}),
         ("error", {"code": "model_unavailable"}),
@@ -510,3 +520,179 @@ async def test_the_route_is_in_the_openapi_schema_as_chat(database_url: str) -> 
 
     operation = response.json()["paths"]["/api/chat"]["post"]
     assert operation["operationId"] == "chat"
+
+
+# Conversations: the questions of one chat are grouped for the admin panel
+
+
+@pytest.fixture
+async def conversations(
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[list[str]]:
+    """Public ids of the conversations a test's chat created; deleted afterwards."""
+    created: list[str] = []
+    try:
+        yield created
+    finally:
+        async with sessionmaker() as session, session.begin():
+            await session.execute(
+                delete(ConversationRecord).where(
+                    ConversationRecord.public_id.in_([uuid.UUID(c) for c in created])
+                )
+            )
+
+
+async def ask_in_chat(
+    client: AsyncClient,
+    question: str,
+    conversations: list[str],
+    conversation_id: str | None = None,
+) -> tuple[str, list[SseEvent]]:
+    """Ask once; return the conversation id the server sent first, and the other events."""
+    body: dict[str, object] = {"question": question}
+    if conversation_id is not None:
+        body["conversation_id"] = conversation_id
+    response = await client.post("/api/chat", json=body)
+    events = parse_sse(response.text)
+    returned = events[0][1]["conversation_id"]
+    assert isinstance(returned, str)
+    conversations.append(returned)
+    return returned, after_conversation(events)
+
+
+async def conversation_of(
+    sessionmaker: async_sessionmaker[AsyncSession], row: LLMRequestRecord
+) -> ConversationRecord:
+    async with sessionmaker() as session:
+        record = await session.get(ConversationRecord, row.conversation_id)
+    assert record is not None
+    return record
+
+
+async def test_the_first_question_starts_a_conversation(
+    database_url: str,
+    marker: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    conversations: list[str],
+) -> None:
+    async with client_for(settings(database_url), llm=FakeLLMProvider(FINISHED)) as client:
+        conversation_id, events = await ask_in_chat(client, question_with(marker), conversations)
+
+    assert events[-1][0] == "done"
+    [row] = await rows_for(marker, sessionmaker)
+    conversation = await conversation_of(sessionmaker, row)
+    assert str(conversation.public_id) == conversation_id
+
+
+async def test_questions_sent_with_the_id_stay_in_one_conversation(
+    database_url: str,
+    marker: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    conversations: list[str],
+) -> None:
+    async with client_for(settings(database_url), llm=FakeLLMProvider(FINISHED)) as client:
+        first, _ = await ask_in_chat(client, question_with(marker), conversations)
+        second, _ = await ask_in_chat(client, question_with(marker), conversations, first)
+
+    assert second == first
+    rows = await rows_for(marker, sessionmaker)
+    assert len(rows) == 2
+    assert rows[0].conversation_id == rows[1].conversation_id
+    conversation = await conversation_of(sessionmaker, rows[1])
+    assert conversation.last_message_at >= conversation.created_at
+
+
+async def test_an_unknown_conversation_id_starts_a_new_conversation(
+    database_url: str,
+    marker: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    conversations: list[str],
+) -> None:
+    made_up = str(uuid.uuid4())
+
+    async with client_for(settings(database_url), llm=FakeLLMProvider(FINISHED)) as client:
+        returned, _ = await ask_in_chat(client, question_with(marker), conversations, made_up)
+
+    # The server hands out ids: the made-up one is never stored
+    assert returned != made_up
+    [row] = await rows_for(marker, sessionmaker)
+    assert str((await conversation_of(sessionmaker, row)).public_id) == returned
+
+
+async def test_a_rejected_question_still_belongs_to_the_conversation(
+    database_url: str,
+    marker: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    conversations: list[str],
+) -> None:
+    llm = FakeLLMProvider(FINISHED)
+    too_long = question_with(marker) + " x" * 300
+
+    async with client_for(settings(database_url), llm=llm) as client:
+        conversation_id, _ = await ask_in_chat(client, question_with(marker), conversations)
+        returned, events = await ask_in_chat(client, too_long, conversations, conversation_id)
+
+    assert returned == conversation_id
+    assert events == [("error", {"code": "question_too_long"})]
+    _, row = await rows_for(marker, sessionmaker)
+    assert row.status == RequestStatus.REJECTED
+    assert str((await conversation_of(sessionmaker, row)).public_id) == conversation_id
+
+
+@pytest.mark.parametrize(
+    ("question", "load_settings", "code"),
+    [
+        ("x" * 600, loader(), "question_too_long"),
+        ("   ", loader(), "empty_question"),
+        ("Did she build it?", loader(enabled=False), "assistant_disabled"),
+    ],
+    ids=["too-long", "empty", "switched-off"],
+)
+async def test_a_question_stopped_by_the_cheap_checks_starts_no_conversation(
+    database_url: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    question: str,
+    load_settings: LoadSettings,
+    code: str,
+) -> None:
+    async with sessionmaker() as session:
+        before = await session.scalar(select(func.count()).select_from(ConversationRecord))
+
+    async with client_for(
+        settings(database_url), llm=FakeLLMProvider(FINISHED), load_settings=load_settings
+    ) as client:
+        response = await client.post("/api/chat", json={"question": question})
+
+    # A bot posting in a loop must not fill the conversations table
+    assert parse_sse(response.text) == [("error", {"code": code})]
+    async with sessionmaker() as session:
+        after = await session.scalar(select(func.count()).select_from(ConversationRecord))
+    assert after == before
+
+
+async def test_a_database_failure_before_the_answer_streams_internal_error(
+    database_url: str,
+) -> None:
+    async def broken(session: AsyncSession) -> RuntimeSettings:
+        raise RuntimeError("connection lost")
+
+    async with client_for(
+        settings(database_url), llm=FakeLLMProvider(FINISHED), load_settings=broken
+    ) as client:
+        response = await client.post("/api/chat", json={"question": "Did she build it?"})
+
+    assert response.status_code == 200
+    assert parse_sse(response.text) == [("error", {"code": "internal_error"})]
+    assert "connection lost" not in response.text
+
+
+async def test_a_malformed_conversation_id_is_refused(database_url: str) -> None:
+    llm = FakeLLMProvider(FINISHED)
+
+    async with client_for(settings(database_url), llm=llm) as client:
+        response = await client.post(
+            "/api/chat", json={"question": "Hi?", "conversation_id": "not-a-uuid"}
+        )
+
+    assert response.status_code == 422
+    assert llm.requests == []
