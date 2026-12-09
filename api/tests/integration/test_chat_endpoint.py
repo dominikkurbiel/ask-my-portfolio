@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
@@ -388,9 +388,7 @@ async def test_a_question_at_the_body_limit_is_accepted(
         response = await client.post("/api/chat", json={"question": question})
 
     assert response.status_code == 200
-    assert after_conversation(parse_sse(response.text)) == [
-        ("error", {"code": "question_too_long"})
-    ]
+    assert parse_sse(response.text) == [("error", {"code": "question_too_long"})]
 
 
 async def test_a_body_without_a_question_is_rejected_with_422(database_url: str) -> None:
@@ -438,9 +436,8 @@ async def test_a_disabled_assistant_streams_assistant_disabled(
     ) as client:
         response = await client.post("/api/chat", json={"question": question_with(marker)})
 
-    assert after_conversation(parse_sse(response.text)) == [
-        ("error", {"code": "assistant_disabled"})
-    ]
+    # Stopped before the conversation: a switched-off assistant starts none
+    assert parse_sse(response.text) == [("error", {"code": "assistant_disabled"})]
 
 
 async def test_a_model_failure_mid_answer_streams_the_text_then_model_unavailable(
@@ -632,12 +629,61 @@ async def test_a_rejected_question_still_belongs_to_the_conversation(
     too_long = question_with(marker) + " x" * 300
 
     async with client_for(settings(database_url), llm=llm) as client:
-        conversation_id, events = await ask_in_chat(client, too_long, conversations)
+        conversation_id, _ = await ask_in_chat(client, question_with(marker), conversations)
+        returned, events = await ask_in_chat(client, too_long, conversations, conversation_id)
 
+    assert returned == conversation_id
     assert events == [("error", {"code": "question_too_long"})]
-    [row] = await rows_for(marker, sessionmaker)
+    _, row = await rows_for(marker, sessionmaker)
     assert row.status == RequestStatus.REJECTED
     assert str((await conversation_of(sessionmaker, row)).public_id) == conversation_id
+
+
+@pytest.mark.parametrize(
+    ("question", "load_settings", "code"),
+    [
+        ("x" * 600, loader(), "question_too_long"),
+        ("   ", loader(), "empty_question"),
+        ("Did she build it?", loader(enabled=False), "assistant_disabled"),
+    ],
+    ids=["too-long", "empty", "switched-off"],
+)
+async def test_a_question_stopped_by_the_cheap_checks_starts_no_conversation(
+    database_url: str,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    question: str,
+    load_settings: LoadSettings,
+    code: str,
+) -> None:
+    async with sessionmaker() as session:
+        before = await session.scalar(select(func.count()).select_from(ConversationRecord))
+
+    async with client_for(
+        settings(database_url), llm=FakeLLMProvider(FINISHED), load_settings=load_settings
+    ) as client:
+        response = await client.post("/api/chat", json={"question": question})
+
+    # A bot posting in a loop must not fill the conversations table
+    assert parse_sse(response.text) == [("error", {"code": code})]
+    async with sessionmaker() as session:
+        after = await session.scalar(select(func.count()).select_from(ConversationRecord))
+    assert after == before
+
+
+async def test_a_database_failure_before_the_answer_streams_internal_error(
+    database_url: str,
+) -> None:
+    async def broken(session: AsyncSession) -> RuntimeSettings:
+        raise RuntimeError("connection lost")
+
+    async with client_for(
+        settings(database_url), llm=FakeLLMProvider(FINISHED), load_settings=broken
+    ) as client:
+        response = await client.post("/api/chat", json={"question": "Did she build it?"})
+
+    assert response.status_code == 200
+    assert parse_sse(response.text) == [("error", {"code": "internal_error"})]
+    assert "connection lost" not in response.text
 
 
 async def test_a_malformed_conversation_id_is_refused(database_url: str) -> None:
