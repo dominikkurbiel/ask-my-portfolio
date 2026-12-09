@@ -714,6 +714,11 @@ export type updateSettingsResponse401 = {
   status: 401;
 };
 
+export type updateSettingsResponse403 = {
+  data: void;
+  status: 403;
+};
+
 export type updateSettingsResponse422 = {
   data: HTTPValidationError;
   status: 422;
@@ -723,7 +728,10 @@ export type updateSettingsResponseSuccess = updateSettingsResponse200 & {
   headers: Headers;
 };
 export type updateSettingsResponseError = (
-  updateSettingsResponse400 | updateSettingsResponse401 | updateSettingsResponse422
+  | updateSettingsResponse400
+  | updateSettingsResponse401
+  | updateSettingsResponse403
+  | updateSettingsResponse422
 ) & {
   headers: Headers;
 };

@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
+from app.http import reject_cross_site
 from app.modules.auth.access import is_admin
 from app.modules.auth.port import GitHubOAuthPort, OAuthError
 from app.modules.auth.redirects import DEFAULT_ADMIN_PATH, safe_admin_redirect
@@ -178,6 +179,8 @@ async def me(
     name="signOut",
     summary="End the admin session",
     status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(reject_cross_site)],
+    responses={403: {"description": "Sent from another website"}},
 )
 async def sign_out(request: Request) -> Response:
     token = request.cookies.get(SESSION_COOKIE)

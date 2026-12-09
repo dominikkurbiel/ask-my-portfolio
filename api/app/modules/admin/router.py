@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.http import reject_cross_site
 from app.modules.admin.conversations import (
     ConversationDetail,
     ConversationSummary,
@@ -112,7 +113,12 @@ async def settings(request: Request) -> AdminSettings:
     name="updateSettings",
     summary="Change some runtime settings; all or nothing",
     response_model=AdminSettings,
-    responses={400: {"model": SettingsRejected, "description": "A value is not allowed"}},
+    # Defence in depth: a cross-site PATCH already fails its CORS preflight
+    dependencies=[Depends(reject_cross_site)],
+    responses={
+        400: {"model": SettingsRejected, "description": "A value is not allowed"},
+        403: {"description": "Sent from another website"},
+    },
 )
 async def update_settings(
     update: SettingsUpdate,

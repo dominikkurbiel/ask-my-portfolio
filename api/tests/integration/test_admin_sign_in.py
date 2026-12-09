@@ -375,6 +375,32 @@ async def test_logout_ends_the_session(
     assert await session_count(sessionmaker) == 0
 
 
+async def test_another_site_cannot_sign_the_admin_out(
+    database_url: str, github: FakeGitHubOAuth, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    async with client_for(database_url, github) as client:
+        await sign_in(client)
+        # What a browser sends for a form on another site posting here
+        response = await client.post("/api/auth/logout", headers={"Sec-Fetch-Site": "cross-site"})
+        after = await client.get("/api/auth/me")
+
+    assert response.status_code == 403
+    assert "set-cookie" not in response.headers
+    assert after.status_code == 200
+    assert await session_count(sessionmaker) == 1
+
+
+async def test_the_panel_itself_can_sign_out(
+    database_url: str, github: FakeGitHubOAuth, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    async with client_for(database_url, github) as client:
+        await sign_in(client)
+        response = await client.post("/api/auth/logout", headers={"Sec-Fetch-Site": "same-origin"})
+
+    assert response.status_code == 204
+    assert await session_count(sessionmaker) == 0
+
+
 async def test_logout_without_a_session_is_fine(database_url: str, github: FakeGitHubOAuth) -> None:
     async with client_for(database_url, github) as client:
         response = await client.post("/api/auth/logout")

@@ -1,6 +1,22 @@
-"""HTTP helpers shared by the public endpoints."""
+"""HTTP helpers shared by the endpoints."""
 
 from fastapi import HTTPException, Request, status
+
+# Sec-Fetch-Site values of a request this site's own pages (or the address bar) started
+_OWN_SITE = frozenset({"same-origin", "none"})
+
+
+async def reject_cross_site(request: Request) -> None:
+    """Refuse a request another website made the browser send (Fetch Metadata).
+
+    For a request with no body to check, such as sign-out, a form on another site can still POST
+    here: the cookie stays behind (SameSite=Lax), but the response's Set-Cookie would wipe it.
+    Browsers say where a request comes from in Sec-Fetch-Site, which pages can't change. A
+    request without the header (an older browser, curl) passes: the other protections still hold.
+    """
+    site = request.headers.get("sec-fetch-site")
+    if site is not None and site.lower() not in _OWN_SITE:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Cross-site requests are not allowed")
 
 
 async def require_json(request: Request) -> None:

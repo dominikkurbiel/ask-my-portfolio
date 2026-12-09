@@ -42,10 +42,19 @@ export type signOutResponse204 = {
   status: 204;
 };
 
+export type signOutResponse403 = {
+  data: void;
+  status: 403;
+};
+
 export type signOutResponseSuccess = signOutResponse204 & {
   headers: Headers;
 };
-export type signOutResponse = signOutResponseSuccess;
+export type signOutResponseError = signOutResponse403 & {
+  headers: Headers;
+};
+
+export type signOutResponse = signOutResponseSuccess | signOutResponseError;
 
 export const getSignOutUrl = () => {
   return `/api/auth/logout`;
@@ -68,7 +77,7 @@ export const signOut = async (options?: RequestInit): Promise<signOutResponse> =
 
 export const getSignOutMutationKey = () => ["signOut"] as const;
 
-export const getSignOutMutationOptions = <TError = unknown, TContext = unknown>(options?: {
+export const getSignOutMutationOptions = <TError = void, TContext = unknown>(options?: {
   mutation?: UseMutationOptions<Awaited<ReturnType<typeof signOut>>, TError, void, TContext>;
   fetch?: RequestInit;
 }): UseMutationOptions<Awaited<ReturnType<typeof signOut>>, TError, void, TContext> => {
@@ -88,10 +97,10 @@ export const getSignOutMutationOptions = <TError = unknown, TContext = unknown>(
 
 export type SignOutMutationResult = NonNullable<Awaited<ReturnType<typeof signOut>>>;
 
-export type SignOutMutationError = unknown;
+export type SignOutMutationError = void;
 
 /** @summary End the admin session */
-export const useSignOut = <TError = unknown, TContext = unknown>(
+export const useSignOut = <TError = void, TContext = unknown>(
   options?: {
     mutation?: UseMutationOptions<Awaited<ReturnType<typeof signOut>>, TError, void, TContext>;
     fetch?: RequestInit;

@@ -1040,6 +1040,9 @@
           "401": {
             "description": "Not signed in as an admin"
           },
+          "403": {
+            "description": "Sent from another website"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1063,6 +1066,9 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "403": {
+            "description": "Sent from another website"
           }
         },
         "summary": "End the admin session",
