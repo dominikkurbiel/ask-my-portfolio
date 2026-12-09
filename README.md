@@ -126,6 +126,23 @@ Model comparison on the same set (before the last two rows): Claude Sonnet 5.5 p
 Haiku passed 25/33, but costs about 18× more per answer ($0.0054 vs $0.0003) and is slower (2.1 s vs
 1.4 s median), so Claude Haiku 5.5 stays the default; better retrieval closed the gap instead.
 
+## Admin panel
+
+`/admin` shows how the assistant is used and lets me run it without touching the server:
+
+- **Dashboard:** today's chat spending against the daily budget, visitors' conversations and
+  questions, 👎 ratings and median answer time, and spending per day split into chat and eval runs.
+- **Conversations:** each visitor's chat question by question, with the answer, its status, rating,
+  cost and trace (the chunks the search found, which ones were cited, tokens and timings).
+- **Settings:** the model that answers visitors, the daily budget (at most $20) and a kill switch.
+  Changes apply to the next question and are logged with the admin who made them.
+
+Sign-in is GitHub OAuth, done on the server: an allowlist of numeric GitHub user ids, a session
+cookie (HttpOnly, SameSite=Lax) whose token is stored only as a hash. To set it up, create an OAuth
+App at github.com/settings/developers with the callback URL
+`http://localhost:3001/api/auth/github/callback`, then fill in `GITHUB_CLIENT_ID`,
+`GITHUB_CLIENT_SECRET` and `ADMIN_GITHUB_IDS` in `.env` (see `.env.example`).
+
 ## Project structure
 
 ```
@@ -148,7 +165,8 @@ docker-compose.yml   local PostgreSQL + pgvector
       pinned profile section, contact data masked in the logs
 - [x] Evaluation: retrieval (hit@k, MRR) and answer quality (code checks + LLM-as-judge), model
       comparison, translated content searched in the question's language
-- [ ] Admin panel: conversations, traces, costs, feedback, runtime settings (GitHub OAuth)
+- [ ] Admin panel (GitHub OAuth): dashboard with costs and the daily budget, conversations with
+      traces and feedback, runtime settings — done; eval runs view still to come
 - [ ] Indexing GitHub repositories, code chunked by functions with permalinks to lines
 - [ ] Hybrid search (full-text + vectors, reciprocal rank fusion)
 - [ ] Abuse protection: rate limiting, Turnstile, answer cache, budget alerts
