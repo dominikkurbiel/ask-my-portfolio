@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AdminMe } from "@/lib/api/generated/model";
-import { describeAdminSession, describeSignInError, signInUrl } from "./describe-admin-session";
+import {
+  describeAdminSession,
+  describeSignInError,
+  endsAdminSession,
+  signInUrl,
+} from "./describe-admin-session";
 
 const ADMIN: AdminMe = {
   login: "jane-doe",
@@ -67,5 +72,22 @@ describe("signInUrl", () => {
     expect(signInUrl("/admin/costs?days=7")).toBe(
       "/api/auth/github/login?next=%2Fadmin%2Fcosts%3Fdays%3D7",
     );
+  });
+});
+
+describe("endsAdminSession", () => {
+  it("is true for a 401 from an admin endpoint: the session expired or was revoked", () => {
+    expect(endsAdminSession(["/api/admin/dashboard", { days: 30 }], { status: 401 })).toBe(true);
+    expect(endsAdminSession(["/api/admin/settings"], { status: 401 })).toBe(true);
+  });
+
+  it("is false for other answers and other endpoints", () => {
+    expect(endsAdminSession(["/api/admin/dashboard"], { status: 200 })).toBe(false);
+    expect(endsAdminSession(["/api/admin/conversations/x"], { status: 404 })).toBe(false);
+    // The session check itself: its 401 already shows the sign-in screen
+    expect(endsAdminSession(["/api/auth/me"], { status: 401 })).toBe(false);
+    expect(endsAdminSession(["/api/administrator"], { status: 401 })).toBe(false);
+    expect(endsAdminSession([], undefined)).toBe(false);
+    expect(endsAdminSession(["/api/admin/settings"], "401")).toBe(false);
   });
 });

@@ -42,3 +42,18 @@ export function signInUrl(returnTo: string): string {
   // The API checks `next` again (only /admin paths); this only builds the link
   return `/api/auth/github/login?next=${encodeURIComponent(returnTo)}`;
 }
+
+/**
+ * Whether a query's answer means the admin session is over (it expired, or access was taken
+ * away): a 401 from an admin endpoint. The panel then checks the session again and shows the
+ * sign-in screen, instead of "couldn't load" on every page.
+ */
+export function endsAdminSession(queryKey: readonly unknown[], data: unknown): boolean {
+  const [path] = queryKey;
+  return typeof path === "string" && path.startsWith("/api/admin/") && isUnauthorized(data);
+}
+
+/** A generated client's response with status 401. */
+export function isUnauthorized(data: unknown): boolean {
+  return typeof data === "object" && data !== null && "status" in data && data.status === 401;
+}
