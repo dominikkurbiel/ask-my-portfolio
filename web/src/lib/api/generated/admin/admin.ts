@@ -4,27 +4,68 @@
  * Ask my portfolio API
  * OpenAPI spec version: 0.1.0
  */
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type {
   DataTag,
   DefinedInitialDataOptions,
   DefinedUseQueryResult,
+  MutationFunction,
   QueryClient,
   QueryFunction,
   QueryKey,
   UndefinedInitialDataOptions,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult,
 } from "@tanstack/react-query";
 
 import type {
+  AdminSettings,
   ConversationDetail,
   ConversationPage,
   Dashboard,
   GetDashboardParams,
   HTTPValidationError,
   ListConversationsParams,
+  SettingsRejected,
+  SettingsUpdate,
 } from "../model";
+
+const getHeaders = (
+  ...sources: (
+    | RequestInit["headers"]
+    | Record<string, string | number | boolean | bigint | readonly string[] | undefined>
+  )[]
+) => {
+  const seen = new Set<string>();
+  const layers: [string, string | readonly string[]][][] = [];
+  for (const source of sources.reverse()) {
+    if (!source) continue;
+    const entries =
+      source instanceof Headers
+        ? source.entries()
+        : Symbol.iterator in source
+          ? Array.from(
+              source as Iterable<Iterable<string>>,
+              (entry) => Array.from(entry) as [string, string],
+            )
+          : Object.entries<string | number | boolean | bigint | readonly string[] | undefined>(
+              source,
+            );
+    const layer: [string, string | readonly string[]][] = [];
+    for (const [name, value] of entries) {
+      if (value !== undefined && !seen.has(name.toLowerCase()))
+        layer.push([name, typeof value === "object" ? value : String(value)]);
+    }
+    for (const [name] of layer) seen.add(name.toLowerCase());
+    layers.push(layer);
+  }
+  return Object.fromEntries(layers.reverse().flat()) as Extract<
+    RequestInit["headers"],
+    Record<string, unknown>
+  >;
+};
 
 const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
   const result = { queryKey } as T & { queryKey: K };
@@ -534,3 +575,248 @@ export function useGetDashboard<
 
   return withQueryKey(query, queryOptions.queryKey);
 }
+
+export type getSettingsResponse200 = {
+  data: AdminSettings;
+  status: 200;
+};
+
+export type getSettingsResponse401 = {
+  data: void;
+  status: 401;
+};
+
+export type getSettingsResponseSuccess = getSettingsResponse200 & {
+  headers: Headers;
+};
+export type getSettingsResponseError = getSettingsResponse401 & {
+  headers: Headers;
+};
+
+export type getSettingsResponse = getSettingsResponseSuccess | getSettingsResponseError;
+
+export const getGetSettingsUrl = () => {
+  return `/api/admin/settings`;
+};
+
+/**
+ * @summary The runtime settings and the models to pick
+ */
+export const getSettings = async (options?: RequestInit): Promise<getSettingsResponse> => {
+  const res = await fetch(getGetSettingsUrl(), {
+    ...options,
+    method: "GET",
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getSettingsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as getSettingsResponse;
+};
+
+export const getGetSettingsQueryKey = () => {
+  return [`/api/admin/settings`] as const;
+};
+
+export const getGetSettingsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getSettings>>,
+  TError = void,
+>(options?: {
+  query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettings>>, TError, TData>>;
+  fetch?: RequestInit;
+}) => {
+  const { query: queryOptions, fetch: fetchOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetSettingsQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getSettings>>> = ({ signal }) =>
+    getSettings({ signal, ...fetchOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getSettings>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type GetSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getSettings>>>;
+export type GetSettingsQueryError = void;
+
+/** @summary The runtime settings and the models to pick */
+export function useGetSettings<TData = Awaited<ReturnType<typeof getSettings>>, TError = void>(
+  options: {
+    query: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettings>>, TError, TData>> &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getSettings>>
+        >,
+        "initialData"
+      >;
+    fetch?: RequestInit;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/** @summary The runtime settings and the models to pick */
+export function useGetSettings<TData = Awaited<ReturnType<typeof getSettings>>, TError = void>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettings>>, TError, TData>> &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getSettings>>
+        >,
+        "initialData"
+      >;
+    fetch?: RequestInit;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/** @summary The runtime settings and the models to pick */
+export function useGetSettings<TData = Awaited<ReturnType<typeof getSettings>>, TError = void>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettings>>, TError, TData>>;
+    fetch?: RequestInit;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+/** @summary The runtime settings and the models to pick */
+export function useGetSettings<TData = Awaited<ReturnType<typeof getSettings>>, TError = void>(
+  options?: {
+    query?: Partial<UseQueryOptions<Awaited<ReturnType<typeof getSettings>>, TError, TData>>;
+    fetch?: RequestInit;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+  const queryOptions = getGetSettingsQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<TData, TError> & {
+    queryKey: DataTag<QueryKey, TData, TError>;
+  };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export type updateSettingsResponse200 = {
+  data: AdminSettings;
+  status: 200;
+};
+
+export type updateSettingsResponse400 = {
+  data: SettingsRejected;
+  status: 400;
+};
+
+export type updateSettingsResponse401 = {
+  data: void;
+  status: 401;
+};
+
+export type updateSettingsResponse422 = {
+  data: HTTPValidationError;
+  status: 422;
+};
+
+export type updateSettingsResponseSuccess = updateSettingsResponse200 & {
+  headers: Headers;
+};
+export type updateSettingsResponseError = (
+  updateSettingsResponse400 | updateSettingsResponse401 | updateSettingsResponse422
+) & {
+  headers: Headers;
+};
+
+export type updateSettingsResponse = updateSettingsResponseSuccess | updateSettingsResponseError;
+
+export const getUpdateSettingsUrl = () => {
+  return `/api/admin/settings`;
+};
+
+/**
+ * @summary Change some runtime settings; all or nothing
+ */
+export const updateSettings = async (
+  settingsUpdate: SettingsUpdate,
+  options?: RequestInit,
+): Promise<updateSettingsResponse> => {
+  const res = await fetch(getUpdateSettingsUrl(), {
+    ...options,
+    method: "PATCH",
+    headers: getHeaders({ "Content-Type": "application/json" }, options?.headers),
+    body: JSON.stringify(settingsUpdate),
+  });
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: updateSettingsResponse["data"] = body ? JSON.parse(body) : {};
+  return { data, status: res.status, headers: res.headers } as updateSettingsResponse;
+};
+
+export const getUpdateSettingsMutationKey = () => ["updateSettings"] as const;
+
+export const getUpdateSettingsMutationOptions = <
+  TError = SettingsRejected | void | HTTPValidationError,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateSettings>>,
+    TError,
+    UpdateSettingsMutationVariables,
+    TContext
+  >;
+  fetch?: RequestInit;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateSettings>>,
+  TError,
+  UpdateSettingsMutationVariables,
+  TContext
+> => {
+  const mutationKey = getUpdateSettingsMutationKey();
+  const { mutation: mutationOptions, fetch: fetchOptions } = options
+    ? options.mutation && "mutationKey" in options.mutation && options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, fetch: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateSettings>>,
+    UpdateSettingsMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return updateSettings(data, fetchOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof updateSettings>>>;
+export type UpdateSettingsMutationBody = SettingsUpdate;
+export type UpdateSettingsMutationError = SettingsRejected | void | HTTPValidationError;
+export type UpdateSettingsMutationVariables = { data: SettingsUpdate };
+
+/** @summary Change some runtime settings; all or nothing */
+export const useUpdateSettings = <
+  TError = SettingsRejected | void | HTTPValidationError,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof updateSettings>>,
+      TError,
+      UpdateSettingsMutationVariables,
+      TContext
+    >;
+    fetch?: RequestInit;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof updateSettings>>,
+  TError,
+  UpdateSettingsMutationVariables,
+  TContext
+> => {
+  return useMutation(getUpdateSettingsMutationOptions(options), queryClient);
+};
