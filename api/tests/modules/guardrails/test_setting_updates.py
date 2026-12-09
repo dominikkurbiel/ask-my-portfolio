@@ -162,6 +162,27 @@ def test_non_finite_budget_is_rejected(budget: object) -> None:
 
 @pytest.mark.parametrize(
     "budget",
+    ["1e1", "1E+1", "0.001", Decimal("0.001"), "-0", " 2.50", "2.", ".5"],
+    ids=[
+        "exponent",
+        "exponent-upper",
+        "fraction-of-a-cent",
+        "fraction-of-a-cent-decimal",
+        "minus-zero",
+        "padded",
+        "trailing-dot",
+        "leading-dot",
+    ],
+)
+def test_budget_must_be_written_in_dollars_and_cents(budget: object) -> None:
+    # Stored as written, so the admin form can show it back and compare it unchanged
+    errors = errors_of({"daily_budget_usd": budget})
+
+    assert list(errors) == ["daily_budget_usd"]
+
+
+@pytest.mark.parametrize(
+    "budget",
     ["", "abc", "2,50", "dwa złote", "$2"],
     ids=["empty", "letters", "comma-decimal", "polish-words", "dollar-sign"],
 )

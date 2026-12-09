@@ -7,6 +7,7 @@ a missing, unknown or invalid value falls back to the default.
 """
 
 import logging
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -25,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 # The most an admin can set as the daily budget: a typo like 1000 for 10.00 must not go through
 MAX_DAILY_BUDGET_USD = Decimal("20")
+# An amount an admin sets: whole dollars, optionally with cents (the web form's rule too)
+_AMOUNT = re.compile(r"\d+(\.\d{1,2})?")
 
 
 @dataclass(frozen=True)
@@ -166,10 +169,17 @@ def prepare_update(changes: Mapping[str, object]) -> dict[str, object]:
 
 
 def _as_stored(setting: Setting, value: object) -> object:
-    """An update's value in the form the database holds, so one decoder checks both."""
-    if setting.kind is Decimal and isinstance(value, Decimal):
-        return str(value)
-    return value
+    """An update's value in the form the database holds, so one decoder checks both.
+
+    Amounts must be dollars and cents as people write them ("2.50", "3"): Decimal also reads
+    "1e1" or "0.001", which would be stored as "1E+1" and shown back that way.
+    """
+    if setting.kind is not Decimal:
+        return value
+    amount = str(value) if isinstance(value, Decimal) else value
+    if isinstance(amount, str) and _AMOUNT.fullmatch(amount) is None:
+        raise InvalidSettingError("must be dollars and cents, such as '2.50'")
+    return amount
 
 
 def _encode(setting: Setting, value: object) -> object:

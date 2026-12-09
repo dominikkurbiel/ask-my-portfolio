@@ -185,6 +185,34 @@ async def test_one_bad_value_rejects_the_whole_update_and_says_why(
     assert (await stored(sessionmaker)).model == DEFAULT_MODEL
 
 
+async def test_a_change_sent_from_another_website_is_refused(
+    client: AsyncClient, sessionmaker: async_sessionmaker[AsyncSession]
+) -> None:
+    await sign_in(client, sessionmaker)
+
+    response = await client.patch(
+        "/api/admin/settings", json={"enabled": False}, headers={"Sec-Fetch-Site": "cross-site"}
+    )
+
+    assert response.status_code == 403
+    assert (await stored(sessionmaker)).enabled is True
+
+
+@pytest.mark.parametrize(
+    "budget",
+    ["1e1", "0.001", "-0", " 2.50", "2.5.0"],
+)
+async def test_a_budget_must_be_written_in_dollars_and_cents(
+    client: AsyncClient, sessionmaker: async_sessionmaker[AsyncSession], budget: str
+) -> None:
+    await sign_in(client, sessionmaker)
+
+    response = await client.patch("/api/admin/settings", json={"daily_budget_usd": budget})
+
+    assert response.status_code == 400
+    assert list(response.json()["errors"]) == ["daily_budget_usd"]
+
+
 @pytest.mark.parametrize(
     "body",
     [
