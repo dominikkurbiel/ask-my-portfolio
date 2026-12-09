@@ -4,6 +4,7 @@ export type AdminSection = { href: string; label: string };
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { href: "/admin", label: "Dashboard" },
   { href: "/admin/conversations", label: "Conversations" },
+  { href: "/admin/settings", label: "Settings" },
 ];
 
 /**
