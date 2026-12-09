@@ -25,6 +25,42 @@
         "title": "AdminMe",
         "type": "object"
       },
+      "AdminSettings": {
+        "properties": {
+          "daily_budget_usd": {
+            "title": "Daily Budget Usd",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_daily_budget_usd": {
+            "title": "Max Daily Budget Usd",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelOption"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "daily_budget_usd",
+          "enabled",
+          "max_daily_budget_usd",
+          "models"
+        ],
+        "title": "AdminSettings",
+        "type": "object"
+      },
       "BudgetLevel": {
         "enum": [
           "ok",
@@ -370,6 +406,35 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "ModelOption": {
+        "description": "A model the chat can use, with its prices so the admin sees what a switch costs.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_usd_per_mtok": {
+            "title": "Input Usd Per Mtok",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "output_usd_per_mtok": {
+            "title": "Output Usd Per Mtok",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "input_usd_per_mtok",
+          "output_usd_per_mtok"
+        ],
+        "title": "ModelOption",
+        "type": "object"
+      },
       "NegativeFeedback": {
         "description": "An answer a visitor rated \ud83d\udc4e.",
         "properties": {
@@ -608,6 +673,64 @@
           "score"
         ],
         "title": "RetrievedChunk",
+        "type": "object"
+      },
+      "SettingsRejected": {
+        "description": "Why an update was rejected, per setting; nothing was changed.",
+        "properties": {
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "object"
+          }
+        },
+        "required": [
+          "errors"
+        ],
+        "title": "SettingsRejected",
+        "type": "object"
+      },
+      "SettingsUpdate": {
+        "additionalProperties": false,
+        "description": "Only the settings being changed; a field left out keeps its value.\n\nThe budget is a decimal string (\"2.50\"), not a JSON number: money must stay exact. Strict\ntypes: \"true\" is not a bool. Unknown fields are rejected rather than silently ignored.",
+        "properties": {
+          "daily_budget_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Budget Usd"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "title": "SettingsUpdate",
         "type": "object"
       },
       "Traffic": {
@@ -853,6 +976,82 @@
           }
         },
         "summary": "Budget, traffic, costs and items to review",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in as an admin"
+          }
+        },
+        "summary": "The runtime settings and the models to pick",
+        "tags": [
+          "admin"
+        ]
+      },
+      "patch": {
+        "operationId": "updateSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsRejected"
+                }
+              }
+            },
+            "description": "A value is not allowed"
+          },
+          "401": {
+            "description": "Not signed in as an admin"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change some runtime settings; all or nothing",
         "tags": [
           "admin"
         ]

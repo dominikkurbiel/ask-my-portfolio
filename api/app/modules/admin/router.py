@@ -1,10 +1,12 @@
-"""/api/admin/*: what the admin panel reads. Every route here needs a signed-in admin."""
+"""/api/admin/*: what the admin panel reads and changes. Every route needs a signed-in admin."""
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -21,7 +23,16 @@ from app.modules.admin.pagination import (
     InvalidCursorError,
     decode_cursor,
 )
-from app.modules.auth import require_admin
+from app.modules.admin.settings import (
+    AdminSettings,
+    SettingsRejected,
+    SettingsUpdate,
+    read_settings,
+)
+from app.modules.auth import AdminIdentity, require_admin
+from app.modules.guardrails import InvalidSettingsError, prepare_update, save_settings
+
+logger = logging.getLogger(__name__)
 
 
 async def _no_store(response: Response) -> None:
@@ -88,3 +99,38 @@ async def conversation(conversation_id: uuid.UUID, request: Request) -> Conversa
     if detail is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such conversation")
     return detail
+
+
+@router.get("/settings", name="getSettings", summary="The runtime settings and the models to pick")
+async def settings(request: Request) -> AdminSettings:
+    async with _sessionmaker(request)() as session:
+        return await read_settings(session)
+
+
+@router.patch(
+    "/settings",
+    name="updateSettings",
+    summary="Change some runtime settings; all or nothing",
+    response_model=AdminSettings,
+    responses={400: {"model": SettingsRejected, "description": "A value is not allowed"}},
+)
+async def update_settings(
+    update: SettingsUpdate,
+    request: Request,
+    # The same dependency as the router's guard (FastAPI runs it once): who made the change
+    admin: Annotated[AdminIdentity, Depends(require_admin)],
+) -> AdminSettings | JSONResponse:
+    try:
+        prepared = prepare_update(update.model_dump(exclude_unset=True))
+    except InvalidSettingsError as error:
+        return JSONResponse(
+            SettingsRejected(errors=error.errors).model_dump(),
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    async with _sessionmaker(request)() as session:
+        async with session.begin():
+            await save_settings(session, prepared)
+        # Who changed what: settings decide spending, so every change leaves a trace
+        if prepared:
+            logger.info("Admin %s changed settings: %s", admin.github_login, prepared)
+        return await read_settings(session)

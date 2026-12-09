@@ -13,16 +13,21 @@ from app.modules.guardrails.checks import (
 )
 from app.modules.guardrails.settings import (
     DEFAULT_RUNTIME_SETTINGS,
+    MAX_DAILY_BUDGET_USD,
     SETTINGS,
     AppSettingsRecord,
+    InvalidSettingsError,
     RuntimeSettings,
     Setting,
     load_runtime_settings,
+    prepare_update,
+    save_settings,
 )
 from app.modules.llm import estimate_max_cost_usd  # re-exported: guardrails use it
 
 __all__ = [
     "DEFAULT_RUNTIME_SETTINGS",
+    "MAX_DAILY_BUDGET_USD",
     "MAX_QUESTION_CHARS",
     "SETTINGS",
     "AppSettingsRecord",
@@ -30,6 +35,7 @@ __all__ = [
     "BudgetExceededError",
     "EmptyQuestionError",
     "GuardrailError",
+    "InvalidSettingsError",
     "QuestionTooLongError",
     "RuntimeSettings",
     "Setting",
@@ -37,5 +43,7 @@ __all__ = [
     "check_question",
     "estimate_max_cost_usd",
     "load_runtime_settings",
+    "prepare_update",
+    "save_settings",
     "spent_today_usd",
 ]
